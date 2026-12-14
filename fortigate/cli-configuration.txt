@@ -1,0 +1,110 @@
+# Configuração do FortiGate usada no laboratório (FortiOS 7.x).
+# Ajuste nomes de interface, VIP e certificados ao seu ambiente antes de colar.
+# port1 = WAN | port2 = DMZ
+
+# ---------------------------------------------------------------------------
+# 1. Inspeção SSL para tráfego de ENTRADA (proteção do servidor)
+#    Para o WAF enxergar HTTPS publicado na DMZ, o FortiGate precisa do
+#    certificado do próprio servidor (modo "protecting SSL server").
+#    O perfil pronto "deep-inspection" é para tráfego de saída e re-assina
+#    com a CA da Fortinet, o que quebra a confiança do cliente.
+# ---------------------------------------------------------------------------
+config firewall ssl-ssh-profile
+    edit "inbound-web-dmz"
+        set comment "Inspecao de entrada para o servidor web da DMZ"
+        config https
+            set ports 443
+            set status deep-inspection
+        end
+        set server-cert-mode replace
+        set server-cert "zhost-web-cert"
+    next
+end
+
+# ---------------------------------------------------------------------------
+# 2. Grupo de quarentena (membros adicionados/removidos pela API)
+#    Algumas versões do FortiOS não aceitam grupo vazio; o objeto
+#    quarantine-placeholder (0.0.0.0/32) evita esse problema e não casa
+#    com tráfego real.
+# ---------------------------------------------------------------------------
+config firewall address
+    edit "quarantine-placeholder"
+        set subnet 0.0.0.0 255.255.255.255
+        set comment "Placeholder para manter o grupo nao vazio"
+    next
+end
+
+config firewall addrgrp
+    edit "Wazuh-Quarantine"
+        set member "quarantine-placeholder"
+        set comment "Gerenciado pelo Wazuh active response"
+    next
+end
+
+# ---------------------------------------------------------------------------
+# 3. Política de bloqueio
+#    "edit 0" cria com o próximo ID livre, sem sobrescrever a política 1.
+#    Depois mova para cima da política WAN -> DMZ:
+#      config firewall policy
+#          move <id_novo> before <id_politica_wan_dmz>
+#      end
+# ---------------------------------------------------------------------------
+config firewall policy
+    edit 0
+        set name "Block-Wazuh-Quarantine"
+        set srcintf "port1"
+        set dstintf "port2"
+        set action deny
+        set srcaddr "Wazuh-Quarantine"
+        set dstaddr "all"
+        set schedule "always"
+        set service "ALL"
+        set logtraffic all
+    next
+end
+
+# ---------------------------------------------------------------------------
+# 4. Usuário de API com privilégio mínimo
+#    Só leitura/escrita em objetos de endereço, e só a partir do Wazuh Manager.
+# ---------------------------------------------------------------------------
+config system accprofile
+    edit "wazuh-soar-profile"
+        set fwgrp custom
+        config fwgrp-permission
+            set address read-write
+        end
+    next
+end
+
+config system api-user
+    edit "wazuh-soar"
+        set accprofile "wazuh-soar-profile"
+        set vdom "root"
+        config trusthost
+            edit 1
+                set ipv4-trusthost 192.168.20.200 255.255.255.255
+            next
+        end
+    next
+end
+
+# Gera o token (aparece uma única vez; guarde direto no arquivo de config do Wazuh)
+# execute api-user generate-key wazuh-soar
+
+# ---------------------------------------------------------------------------
+# 5. Envio de logs para o Wazuh Manager
+#    Formato padrão (key=value), que é o que os decoders de FortiGate do
+#    Wazuh esperam. CEF exigiria outros decoders.
+# ---------------------------------------------------------------------------
+config log syslogd setting
+    set status enable
+    set server "192.168.20.200"
+    set port 514
+    set facility local7
+    set format default
+end
+
+config log syslogd filter
+    set severity information
+    set forward-traffic enable
+end
