@@ -1,0 +1,1 @@
+{"version":1,"origin":{"name":"","module":"wazuh-execd"},"command":"add","parameters":{"extra_args":[],"alert":{"rule":{"id":"100520","level":14},"data":{"srcip":"192.168.10.100"}},"program":"active-response/bin/fortigate-quarantine.py"}}
