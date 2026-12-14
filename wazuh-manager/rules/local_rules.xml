@@ -1,0 +1,137 @@
+<!--
+  Regras locais: FortiGate WAF, Apache (zhost) e FIM.
+  Faixa reservada: 100500-100599.
+
+  Antes de aplicar, valide com /var/ossec/bin/wazuh-logtest usando uma linha
+  real de log do seu FortiGate. O nome do decoder (fortigate-firewall-v5) e os
+  campos extraídos podem variar conforme a versão do FortiOS e do Wazuh.
+-->
+<group name="local,fortigate,waf,">
+
+  <!-- Evento base: qualquer log WAF do FortiGate -->
+  <rule id="100510" level="10">
+    <decoded_as>fortigate-firewall-v5</decoded_as>
+    <field name="subtype">^waf$</field>
+    <description>FortiGate WAF: requisição bloqueada ($(msg)) de $(srcip)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>attack,</group>
+  </rule>
+
+  <!-- SQLi / XSS -->
+  <rule id="100515" level="12">
+    <if_sid>100510</if_sid>
+    <field name="msg" type="pcre2">(?i)(SQL Injection|Cross[- ]Site Scripting|XSS)</field>
+    <description>FortiGate WAF: SQLi/XSS ($(msg)) de $(srcip)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>web_attack,active_response,</group>
+  </rule>
+
+  <!-- Command injection / RCE -->
+  <rule id="100517" level="12">
+    <if_sid>100510</if_sid>
+    <field name="msg" type="pcre2">(?i)(Generic Attacks|Command Injection|OS Command|Code Injection)</field>
+    <description>FortiGate WAF: injeção de comando ($(msg)) de $(srcip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1059.004</id>
+    </mitre>
+    <group>rce,active_response,</group>
+  </rule>
+
+  <!-- Scanner / Bad Robot: só alerta, alimenta a correlação -->
+  <rule id="100516" level="9">
+    <if_sid>100510</if_sid>
+    <field name="msg" type="pcre2">(?i)(Bad Robot|Scanner|Crawler)</field>
+    <description>FortiGate WAF: scanner ou cliente automatizado ($(msg)) de $(srcip)</description>
+    <mitre>
+      <id>T1595.002</id>
+    </mitre>
+    <group>recon,</group>
+  </rule>
+
+  <!-- Mesmo IP gerando 4+ bloqueios WAF em 60s -->
+  <rule id="100520" level="14" frequency="4" timeframe="60">
+    <if_matched_sid>100510</if_matched_sid>
+    <same_source_ip />
+    <description>FortiGate WAF: ataque recorrente de $(srcip) (4+ eventos em 60s)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>active_response,</group>
+  </rule>
+
+  <!-- IP de origem presente na lista de CTI (eventos do FortiGate) -->
+  <rule id="100550" level="13">
+    <if_group>fortigate</if_group>
+    <list field="srcip" lookup="address_match_key">etc/lists/cti-malicious-ips</list>
+    <description>CTI: tráfego no FortiGate vindo de IP listado ($(srcip))</description>
+    <mitre>
+      <id>T1595</id>
+    </mitre>
+    <group>cti_match,active_response,</group>
+  </rule>
+
+  <!-- IP de origem presente na lista de CTI (logs do Apache) -->
+  <rule id="100551" level="13">
+    <if_group>web</if_group>
+    <list field="srcip" lookup="address_match_key">etc/lists/cti-malicious-ips</list>
+    <description>CTI: acesso web vindo de IP listado ($(srcip))</description>
+    <mitre>
+      <id>T1595</id>
+    </mitre>
+    <group>cti_match,active_response,</group>
+  </rule>
+
+</group>
+
+<group name="local,syscheck,web,">
+
+  <!-- FIM: arquivo executável novo no docroot (554 = arquivo adicionado) -->
+  <rule id="100560" level="14">
+    <if_sid>554</if_sid>
+    <field name="file" type="pcre2">(?i)^/var/www/html/.*\.(php\d?|phtml|phar|jsp|aspx?|sh|py|pl|cgi)$</field>
+    <description>FIM: possível web shell criado em $(file)</description>
+    <mitre>
+      <id>T1505.003</id>
+    </mitre>
+    <group>webshell,post_exploitation,</group>
+  </rule>
+
+  <!--
+    Tentativa de RCE vista no access.log do Apache.
+    Padrões escolhidos para evitar falso positivo com ";" ou "&" comuns em URLs.
+  -->
+  <rule id="100561" level="15">
+    <if_group>web</if_group>
+    <url type="pcre2">(?i)(\$\(|%24%28|`|%60|/bin/(ba)?sh|/etc/passwd|/etc/shadow|\b(cmd|exec|command)=|\b(system|passthru|shell_exec|popen|proc_open)\(|\bwhoami\b|\bnc(at)?\s+-e|\b(wget|curl)(\s|%20|\+)+https?)</url>
+    <description>Apache: tentativa de execução remota de comando de $(srcip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1059.004</id>
+    </mitre>
+    <group>rce,post_exploitation,active_response,</group>
+  </rule>
+
+  <!-- Falha de autenticação HTTP (base para correlação, não notifica) -->
+  <rule id="100569" level="5">
+    <if_group>web</if_group>
+    <id>^401$|^403$</id>
+    <description>Apache: HTTP $(id) de $(srcip)</description>
+    <group>authentication_failed,</group>
+  </rule>
+
+  <rule id="100570" level="13" frequency="5" timeframe="30">
+    <if_matched_sid>100569</if_matched_sid>
+    <same_source_ip />
+    <description>Apache: 5+ falhas de autenticação em 30s de $(srcip) (força bruta)</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>authentication_failures,active_response,</group>
+  </rule>
+
+</group>

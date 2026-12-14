@@ -1,0 +1,113 @@
+#!/var/ossec/framework/python/bin/python3
+# Integração Wazuh -> Slack com mascaramento de dados pessoais e segredos.
+# O Wazuh chama: custom-slack <arquivo_alerta> <api_key> <hook_url>
+#
+# Todo texto que sai para o Slack passa por sanitize(), inclusive a descrição
+# da regra, porque várias regras interpolam $(url) na descrição.
+
+import json
+import re
+import ssl
+import sys
+import urllib.request
+from datetime import datetime
+
+LOG_FILE = "/var/ossec/logs/integrations.log"
+CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
+MAX_FIELD = 300
+
+SENSITIVE_KEYS = (
+    r"password|passwd|pwd|pass|senha|token|access_token|refresh_token|api_?key|"
+    r"secret|client_secret|auth|authorization|session_?id|sessid|phpsessid|jsessionid|"
+    r"cpf|cnpj|rg|cartao|card|cvv"
+)
+
+PATTERNS = [
+    # chave=valor em query string ou corpo de formulário
+    (re.compile(rf"(?i)\b({SENSITIVE_KEYS})=([^&\s\"']+)"), r"\1=[REDACTED]"),
+    # "chave": "valor" em JSON
+    (re.compile(rf"(?i)(\"(?:{SENSITIVE_KEYS})\"\s*:\s*\")[^\"]*(\")"), r"\1[REDACTED]\2"),
+    # Authorization: Bearer xxx / Basic xxx
+    (re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9\-._~+/]+=*"), r"\1 [REDACTED]"),
+    # JWT solto
+    (re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*"), "[REDACTED_JWT]"),
+    # CPF e CNPJ formatados
+    (re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b"), "[REDACTED_CPF]"),
+    (re.compile(r"\b\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\b"), "[REDACTED_CNPJ]"),
+    # e-mail: mantém só o domínio
+    (re.compile(r"\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b"), r"***@\1"),
+    # e-mail URL-encoded (%40)
+    (re.compile(r"(?i)\b[A-Za-z0-9._+-]+%40([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b"), r"***%40\1"),
+]
+
+
+def sanitize(value):
+    if value is None:
+        return "N/A"
+    text = str(value)
+    for pattern, repl in PATTERNS:
+        text = pattern.sub(repl, text)
+    if len(text) > MAX_FIELD:
+        text = text[:MAX_FIELD] + "…"
+    return text
+
+
+def log(msg):
+    ts = datetime.now().strftime("%Y/%m/%d %H:%M:%S")
+    with open(LOG_FILE, "a", encoding="utf-8") as f:
+        f.write(f"{ts} custom-slack: {msg}\n")
+
+
+def build_payload(alert):
+    rule = alert.get("rule", {})
+    data = alert.get("data", {})
+    level = int(rule.get("level", 0))
+    mitre = ", ".join(rule.get("mitre", {}).get("id", [])) or "-"
+    target = data.get("dstip") or alert.get("agent", {}).get("name", "N/A")
+
+    fields = [
+        ("Origem", data.get("srcip"), True),
+        ("Destino", f"{target}:{data.get('dstport', '-')}", True),
+        ("MITRE ATT&CK", mitre, True),
+        ("Ação", data.get("action", "-"), True),
+    ]
+    if data.get("msg"):
+        fields.append(("Assinatura", data.get("msg"), False))
+    if data.get("url"):
+        fields.append(("URL", data.get("url"), False))
+    if alert.get("syscheck", {}).get("path"):
+        fields.append(("Arquivo", alert["syscheck"]["path"], False))
+
+    return {
+        "attachments": [{
+            "color": "#d32f2f" if level >= 12 else "#f57c00",
+            "title": f"Regra {rule.get('id', '?')} | nível {level}",
+            "text": sanitize(rule.get("description", "")),
+            "fields": [{"title": t, "value": sanitize(v), "short": s} for t, v, s in fields],
+            "footer": f"Wazuh | {alert.get('manager', {}).get('name', '')}",
+            "ts": int(datetime.now().timestamp()),
+        }]
+    }
+
+
+def main():
+    alert_file, hook_url = sys.argv[1], sys.argv[3]
+    with open(alert_file, encoding="utf-8") as f:
+        alert = json.load(f)
+
+    req = urllib.request.Request(
+        hook_url,
+        data=json.dumps(build_payload(alert)).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    ctx = ssl.create_default_context(cafile=CA_BUNDLE)
+    with urllib.request.urlopen(req, context=ctx, timeout=10) as resp:
+        log(f"regra {alert.get('rule', {}).get('id')}: enviado (HTTP {resp.status})")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        # não registra a URL do webhook: ela é o próprio segredo
+        log(f"erro: {type(exc).__name__}")

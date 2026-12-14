@@ -1,0 +1,21 @@
+# Copie para /var/ossec/etc/fortigate-quarantine.conf
+#   chown root:wazuh /var/ossec/etc/fortigate-quarantine.conf
+#   chmod 640 /var/ossec/etc/fortigate-quarantine.conf
+# Nunca versione o arquivo real (está no .gitignore).
+
+# Endereço de gestão do FortiGate (HTTPS)
+FGT_URL=https://192.0.2.1
+
+# Token gerado com: execute api-user generate-key wazuh-soar
+FGT_TOKEN=
+
+FGT_VDOM=root
+GROUP_NAME=Wazuh-Quarantine
+
+# true em produção. Use CA_FILE com o certificado (ou a CA) do FortiGate.
+VERIFY_TLS=true
+CA_FILE=/var/ossec/etc/fortigate-ca.pem
+
+# Redes/IPs que nunca podem ser bloqueados, separados por vírgula.
+# Inclua no mínimo: gateway, Wazuh Manager e a rede de gestão.
+ALLOWLIST=192.168.20.1/32,192.168.20.200/32
