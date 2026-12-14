@@ -1,0 +1,23 @@
+# segredos e configs locais
+.env
+*.env
+*.secret
+*.key
+*.pem
+*.crt
+*.p12
+fortigate-quarantine.conf
+!fortigate-quarantine.conf.example
+
+# artefatos
+*.bak
+*.cdb
+__pycache__/
+*.py[cod]
+*.log
+
+# sistema / editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
