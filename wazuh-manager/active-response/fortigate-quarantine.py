@@ -2,9 +2,13 @@
 # Active response: coloca o IP de origem do alerta no grupo de quarentena do
 # FortiGate (comando "add") e remove quando o timeout do Wazuh expira ("delete").
 #
-# Também roda sozinho com --cleanup (via cron) para remover bloqueios vencidos.
-# Isso cobre o caso em que o manager reinicia durante uma quarentena: o
-# wazuh-execd perde a fila de timeouts e o "delete" nunca é chamado.
+# Também roda pelo cron, fora do fluxo de alertas:
+#   --cleanup      remove bloqueios vencidos. Cobre o caso em que o manager
+#                  reinicia durante uma quarentena: o wazuh-execd perde a fila
+#                  de timeouts e o "delete" nunca é chamado.
+#   --healthcheck  confere API, certificado, token e o destino do syslog do
+#                  FortiGate. Qualquer falha vira uma linha "erro:" no log, que
+#                  o Wazuh transforma em alerta (regra 100581).
 #
 # Configuração em /var/ossec/etc/fortigate-quarantine.conf (root:wazuh, 640).
 # O wazuh-execd não repassa variáveis de ambiente customizadas para os scripts,
@@ -45,6 +49,8 @@ def load_conf():
         "ALLOWLIST": "",
         # Igual ao <timeout> do ossec.conf; usado pelo --cleanup
         "TTL": "300",
+        # IP para onde o FortiGate deve mandar o syslog; usado pelo --healthcheck
+        "SYSLOG_SERVER": "",
     }
     with open(CONF_FILE, encoding="utf-8") as f:
         for line in f:
@@ -191,6 +197,21 @@ def cleanup(fgt, group):
     return removed
 
 
+def healthcheck(fgt, group, expected_syslog):
+    """Falha (exceção) se a API não responder ou se o syslog não apontar para o manager."""
+    fgt.call("GET", f"/api/v2/cmdb/firewall/addrgrp/{group}")
+    if not expected_syslog:
+        return
+    data = fgt.call("GET", "/api/v2/cmdb/log.syslogd/setting")
+    res = data.get("results", {})
+    if isinstance(res, list):
+        res = res[0] if res else {}
+    server, status = res.get("server"), res.get("status")
+    if status != "enable" or server != expected_syslog:
+        raise RuntimeError(
+            f"syslog do FortiGate em {server or '-'} (status {status or '-'}), esperado {expected_syslog}")
+
+
 def handle_alert(conf):
     data = json.loads(sys.stdin.readline())
     command = data.get("command")
@@ -228,10 +249,19 @@ def handle_alert(conf):
 
 def main():
     conf = load_conf()
-    if "--cleanup" in sys.argv[1:]:
-        cleanup(FortiGate(conf), urllib.parse.quote(conf["GROUP_NAME"], safe=""))
-    else:
+    args = sys.argv[1:]
+    if not args:
         handle_alert(conf)
+        return
+    fgt = FortiGate(conf)
+    group = urllib.parse.quote(conf["GROUP_NAME"], safe="")
+    if "--cleanup" in args:
+        cleanup(fgt, group)
+    if "--healthcheck" in args:
+        try:
+            healthcheck(fgt, group, conf["SYSLOG_SERVER"])
+        except Exception as exc:
+            log(f"erro: healthcheck: {type(exc).__name__}: {exc}")
 
 
 if __name__ == "__main__":

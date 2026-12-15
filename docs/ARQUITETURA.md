@@ -64,6 +64,17 @@ O timeout fica só na memória do `wazuh-execd`. Se o manager reinicia no meio d
 
 O manager tem uma segunda interface na rede de gestão e é por ela que chama a API do FortiGate. A interface da DMZ só aceita ping. O usuário de API tem perfil restrito a objetos de endereço e `trusthost` com o IP do manager nessa rede; mesmo que o token vaze, ele não altera políticas nem administra o equipamento.
 
+### Monitoramento da própria integração
+
+Nos testes, a quarentena parou duas vezes sem nenhum aviso: uma com a API do FortiGate inacessível, outra com o syslog apontando para um IP antigo. Nos dois casos o WAF continuou bloqueando requisição por requisição, então tudo parecia funcionar.
+
+Duas peças cobrem isso:
+
+- o script grava `erro:` no `active-responses.log` sempre que uma chamada falha. Um decoder próprio e a regra 100581 transformam essas linhas em alerta no Slack, com `ignore="1800"` para não repetir mais de uma vez a cada 30 minutos enquanto a falha durar;
+- o `--healthcheck`, a cada 5 minutos pelo cron, testa a API mesmo sem nenhum ataque acontecendo e compara o destino do syslog configurado no FortiGate com o esperado (`SYSLOG_SERVER`). Para isso o usuário de API ganhou só leitura da configuração de log.
+
+O que isso não cobre é o manager inteiro fora do ar; para isso é preciso um monitoramento externo.
+
 ### Allowlist e validação do IP
 
 Antes de chamar a API, o script:
@@ -174,7 +185,7 @@ A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou 
 
 ## O que mudaria em produção
 
-- Monitoramento da integração: um check (Zabbix, por exemplo) no HTTPS de gestão do FortiGate a partir do manager, e um alerta quando aparecer `erro` no `active-responses.log`. Quando a API cai, a quarentena para sem avisar.
+- Monitoramento externo do manager (Zabbix, por exemplo), já que o `--healthcheck` roda nele mesmo.
 - Syslog por TCP/TLS em vez de UDP.
 - Lista CTI alimentada por feed (MISP, AbuseIPDB, etc.) com recompilação agendada.
 - Suporte a IPv6 no script.

@@ -145,8 +145,10 @@ end
 
 # ---------------------------------------------------------------------------
 # 5. Usuário de API com privilégio mínimo
-#    Só leitura/escrita em objetos de endereço, e só a partir do IP do
-#    Wazuh Manager na rede de gestão. Nunca use super_admin aqui.
+#    Leitura/escrita só em objetos de endereço, leitura da configuração de
+#    log (usada pelo --healthcheck para conferir o destino do syslog), e
+#    acesso só a partir do IP do Wazuh Manager na rede de gestão.
+#    Nunca use super_admin aqui.
 #    Sem múltiplos VDOMs, o usuário fica no root automaticamente
 #    (o comando "set vdom" não existe nesse modo).
 # ---------------------------------------------------------------------------
@@ -155,6 +157,10 @@ config system accprofile
         set fwgrp custom
         config fwgrp-permission
             set address read-write
+        end
+        set loggrp custom
+        config loggrp-permission
+            set config read
         end
     next
 end

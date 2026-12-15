@@ -44,6 +44,8 @@ Todas em [`wazuh-manager/rules/local_rules.xml`](wazuh-manager/rules/local_rules
 | 100560 | 14 | arquivo executável novo em `/var/www/html` (FIM) | T1505.003 | Slack |
 | 100561 | 15 | padrão de RCE na URL do access.log | T1190, T1059.004 | Slack + quarentena |
 | 100570 | 13 | 6+ respostas 401/403 do mesmo IP em 30s | T1110 | Slack + quarentena |
+| 100580 | 3 | qualquer linha do script de quarentena | - | só registro |
+| 100581 | 12 | erro do script ou do `--healthcheck` (no máximo 1 alerta a cada 30 min) | - | Slack |
 
 Alguns pontos sobre o desenho:
 
@@ -59,6 +61,7 @@ Alguns pontos sobre o desenho:
 - **add**: valida o `srcip`, confere a allowlist, faz o handshake `check_keys` com o execd (que evita rodar de novo para um IP já bloqueado), cria o objeto `Wazuh-Block-<ip>` com a data de validade no comentário e o adiciona ao grupo `Wazuh-Quarantine`. Antes de criar, consulta se o objeto e a associação já existem, em vez de presumir pelo código HTTP.
 - **delete**: chamado pelo próprio Wazuh quando o `<timeout>` de 300s expira. Remove o membro do grupo e apaga o objeto.
 - **--cleanup**: rodado pelo cron a cada 5 minutos. Remove os bloqueios cuja validade já passou. Cobre o caso em que o manager reinicia durante uma quarentena: o execd perde a fila de timeouts e o `delete` nunca acontece.
+- **--healthcheck**: também pelo cron. Confere se a API responde com certificado válido e token aceito, e se o syslog do FortiGate aponta para o manager. Qualquer falha vira um alerta no Slack (regra 100581). Sem isso, a quarentena pode parar sem que ninguém perceba.
 
 O bloqueio é temporário de propósito. IP de cliente muda, e um falso positivo com bloqueio permanente vira chamado. Se o mesmo IP voltar a atacar, ele volta para a quarentena.
 
@@ -116,10 +119,13 @@ sudo cp wazuh-manager/lists/cti-malicious-ips /var/ossec/etc/lists/
 sudo install -o root -g wazuh -m 750 wazuh-manager/active-response/fortigate-quarantine.py /var/ossec/active-response/bin/
 sudo install -o root -g wazuh -m 640 wazuh-manager/active-response/fortigate-quarantine.conf.example /var/ossec/etc/fortigate-quarantine.conf
 sudo install -o root -g wazuh -m 640 fgt-mgmt-srv.crt /var/ossec/etc/fortigate-ca.pem   # certificado da gestão do FortiGate
-sudo nano /var/ossec/etc/fortigate-quarantine.conf   # FGT_URL, FGT_TOKEN, ALLOWLIST
+sudo nano /var/ossec/etc/fortigate-quarantine.conf   # FGT_URL, FGT_TOKEN, ALLOWLIST, SYSLOG_SERVER
 
-# limpeza de bloqueios vencidos
-echo '*/5 * * * * root /var/ossec/active-response/bin/fortigate-quarantine.py --cleanup' | sudo tee /etc/cron.d/fortigate-quarantine
+# decoder do log do script (para os alertas de falha da integração)
+sudo install -o root -g wazuh -m 660 wazuh-manager/decoders/fortigate_quarantine_decoder.xml /var/ossec/etc/decoders/
+
+# limpeza de bloqueios vencidos e verificação de saúde
+echo '*/5 * * * * root /var/ossec/active-response/bin/fortigate-quarantine.py --cleanup --healthcheck' | sudo tee /etc/cron.d/fortigate-quarantine
 
 # integração Slack
 sudo install -o root -g wazuh -m 750 wazuh-manager/integrations/custom-slack /var/ossec/integrations/
@@ -155,7 +161,7 @@ Os resultados da validação e os problemas encontrados no caminho estão em [`d
 - O script trata só IPv4. IPv6 exigiria `firewall/address6` e `addrgrp6`.
 - Assinaturas de WAF não pegam tudo: `?cmd=id` passou pelo WAF no laboratório e só foi detectado no log do Apache (100561). Por isso as duas camadas.
 - O syslog só é aceito do IP do FortiGate (`<allowed-ips>`). Uma faixa larga ali permitiria que qualquer máquina injetasse eventos e provocasse quarentena.
-- Se a API do FortiGate ficar inacessível, a quarentena para e o erro só aparece no `active-responses.log`. Monitore esse log e o acesso à API.
+- O `--healthcheck` roda no próprio manager. Se o manager inteiro cair, ninguém avisa; isso precisa de um monitoramento externo (Zabbix, por exemplo).
 - Syslog em UDP não é cifrado. Em produção, prefira TCP com TLS ou um coletor intermediário.
 - A lista CTI é estática. Em produção, alimente a partir de um feed e recompile periodicamente.
 
@@ -165,6 +171,7 @@ Os resultados da validação e os problemas encontrados no caminho estão em [`d
 fortigate/            comandos CLI do FortiGate
 wazuh-manager/
   rules/              regras locais
+  decoders/           decoder do log do script de quarentena
   lists/              lista CTI (formato CDB)
   active-response/    script de quarentena + config de exemplo
   integrations/       integração Slack

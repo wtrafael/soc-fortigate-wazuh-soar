@@ -155,3 +155,26 @@
   </rule>
 
 </group>
+
+<!--
+  Saúde da própria integração. O fortigate-quarantine.py registra "erro:"
+  quando não consegue falar com o FortiGate, e o --healthcheck (cron) registra
+  "erro: healthcheck:" quando a API ou o destino do syslog estão errados.
+  Sem esta regra, essas falhas ficam só no arquivo e a quarentena para sem aviso.
+-->
+<group name="local,ar_monitor,">
+
+  <rule id="100580" level="3">
+    <decoded_as>fortigate-quarantine</decoded_as>
+    <description>Quarentena FortiGate: $(ar_status) $(ar_msg)</description>
+  </rule>
+
+  <!-- ignore: no máximo um alerta a cada 30 min enquanto a falha durar -->
+  <rule id="100581" level="12" ignore="1800">
+    <if_sid>100580</if_sid>
+    <field name="ar_status">^erro$</field>
+    <description>Quarentena FortiGate com falha, bloqueios automáticos podem não estar acontecendo: $(ar_msg)</description>
+    <group>integration_failure,</group>
+  </rule>
+
+</group>

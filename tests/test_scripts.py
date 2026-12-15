@@ -68,6 +68,29 @@ class AllowlistTest(unittest.TestCase):
         self.assertFalse(ar.is_protected(ipaddress.ip_address("192.168.10.100"), self.conf))
 
 
+class FakeFgt:
+    def __init__(self, syslog):
+        self.syslog = syslog
+
+    def call(self, method, path, payload=None, query=""):
+        if path.endswith("log.syslogd/setting"):
+            return {"results": self.syslog}
+        return {"results": []}
+
+
+class HealthcheckTest(unittest.TestCase):
+    def test_ok(self):
+        ar.healthcheck(FakeFgt({"status": "enable", "server": "192.168.20.200"}), "g", "192.168.20.200")
+
+    def test_wrong_server(self):
+        with self.assertRaises(RuntimeError):
+            ar.healthcheck(FakeFgt({"status": "enable", "server": "192.0.2.9"}), "g", "192.168.20.200")
+
+    def test_disabled(self):
+        with self.assertRaises(RuntimeError):
+            ar.healthcheck(FakeFgt({"status": "disable", "server": "192.168.20.200"}), "g", "192.168.20.200")
+
+
 class ExpiryTest(unittest.TestCase):
     def test_parse(self):
         self.assertEqual(ar.expiry_from_comment("Wazuh active response expira=1797343532"), 1797343532)

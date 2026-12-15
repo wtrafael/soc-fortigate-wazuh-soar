@@ -24,3 +24,8 @@ ALLOWLIST=192.168.20.1/32,192.168.20.200/32,192.0.2.0/24
 # Duração do bloqueio em segundos. Mantenha igual ao <timeout> do ossec.conf.
 # Usado pelo --cleanup para remover bloqueios que o execd perdeu ao reiniciar.
 TTL=300
+
+# IP para onde o FortiGate deve enviar o syslog (o IP do manager na DMZ).
+# O --healthcheck alerta se a configuração do FortiGate for diferente.
+# Requer leitura de configuração de log no perfil do usuário de API.
+SYSLOG_SERVER=192.168.20.200
