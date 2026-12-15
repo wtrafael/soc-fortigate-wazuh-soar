@@ -1,0 +1,16 @@
+# Regras padrão do gitleaks, com exceção só para os valores falsos usados de
+# propósito nos testes e no roteiro de ataque (senhas e tokens de exemplo).
+# Qualquer outro segredo continua barrando o CI.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Valores de exemplo dos testes"
+regexes = [
+  '''eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxIn0\.sig''',
+  '''eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJ0ZXN0ZSJ9\.x''',
+  '''SuperSecret123!''',
+  '''password=Teste123''',
+  '''hooks\.slack\.com/services/CHANGE/ME/PLEASE''',
+]

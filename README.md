@@ -1,5 +1,8 @@
 # FortiGate WAF + Wazuh: detecção e bloqueio automático
 
+[![CI](https://github.com/wtrafael/soc-fortigate-wazuh-soar/actions/workflows/ci.yml/badge.svg)](https://github.com/wtrafael/soc-fortigate-wazuh-soar/actions/workflows/ci.yml)
+[![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE)
+
 Laboratório de defesa para uma aplicação web publicada em DMZ. O FortiGate faz a inspeção SSL e o WAF na entrada, manda os logs para o Wazuh, e o Wazuh correlaciona esses eventos com os logs do Apache e com o FIM do servidor. Quando uma regra de maior severidade dispara, um active response coloca o IP de origem em quarentena no FortiGate pela API REST e tira automaticamente depois de 5 minutos. Os alertas vão para um canal do Slack com dados pessoais e segredos mascarados.
 
 Testado com **FortiOS 8.0.2** (VM) e **Wazuh 4.11.2**. Do primeiro bloqueio no WAF até o IP entrar em quarentena, o tempo medido foi de 1 a 2 segundos.
@@ -139,11 +142,14 @@ sudo /var/ossec/bin/wazuh-analysisd -t && sudo systemctl restart wazuh-manager
 
 ## Testes
 
-Testes dos scripts, sem Wazuh nem FortiGate:
+Testes dos scripts e validação dos XML, sem Wazuh nem FortiGate:
 
 ```bash
 python3 -m unittest discover -s tests -v
+python3 tests/check_xml.py
 ```
+
+O CI (GitHub Actions) roda esses dois a cada push e faz uma varredura de segredos com o [gitleaks](https://github.com/gitleaks/gitleaks) no histórico inteiro. As únicas exceções, em [`.gitleaks.toml`](.gitleaks.toml), são os valores falsos usados nos testes.
 
 Regras: use o `wazuh-logtest` com uma linha real de log (capture com `tcpdump -A -n -i any udp port 514`).
 
@@ -165,6 +171,15 @@ Os resultados da validação e os problemas encontrados no caminho estão em [`d
 - Syslog em UDP não é cifrado. Em produção, prefira TCP com TLS ou um coletor intermediário.
 - A lista CTI é estática. Em produção, alimente a partir de um feed e recompile periodicamente.
 
+## Roadmap
+
+- Bloqueio progressivo para reincidentes (5 min, depois 1 h, depois 24 h).
+- Lista CTI alimentada por feed (AbuseIPDB ou MISP), com recompilação agendada.
+- Suporte a IPv6 no script de quarentena (`firewall/address6` e `addrgrp6`).
+- Syslog por TCP com TLS entre FortiGate e Wazuh.
+- Monitoramento externo do manager, para cobrir o caso em que o próprio `--healthcheck` para.
+- Política de retenção de logs alinhada ao [`docs/LGPD.md`](docs/LGPD.md).
+
 ## Estrutura
 
 ```
@@ -178,5 +193,10 @@ wazuh-manager/
   ossec.conf          trechos para o ossec.conf do manager
 wazuh-agent/          configuração do agente no servidor web
 docs/                 arquitetura, validação e LGPD
-tests/                testes dos scripts e roteiro de ataque
+tests/                testes dos scripts, validação dos XML e roteiro de ataque
+.github/workflows/    CI: testes, XML e varredura de segredos
 ```
+
+## Licença
+
+[MIT](LICENSE).
