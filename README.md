@@ -67,6 +67,8 @@ Alguns pontos sobre o desenho:
 - **--cleanup**: rodado pelo cron a cada 5 minutos. Remove os bloqueios cuja validade já passou. Cobre o caso em que o manager reinicia durante uma quarentena: o execd perde a fila de timeouts e o `delete` nunca acontece.
 - **--healthcheck**: também pelo cron. Confere se a API responde com certificado válido e token aceito, se o syslog do FortiGate aponta para o manager e, com `SYSLOG_TLS=true`, se está com TLS. Qualquer falha vira um alerta no Slack (regra 100581). Sem isso, a quarentena pode parar sem que ninguém perceba.
 
+![Grupo Wazuh-Quarantine no FortiGate com um IP bloqueado pelo Wazuh](docs/img/fortigate-quarantine-membros.png)
+
 O bloqueio é temporário de propósito. IP de cliente muda, e um falso positivo com bloqueio permanente vira chamado. Mas quem volta a atacar logo depois de ser liberado fica mais tempo:
 
 | Ocorrência nas últimas 24h | Duração |
@@ -106,7 +108,7 @@ O [`custom-slack`](wazuh-manager/integrations/custom-slack) monta a mensagem e p
 - CPF e CNPJ formatados;
 - e-mails (fica só o domínio).
 
-Exemplo real de um alerta da 100515 no laboratório:
+Exemplo de um alerta da 100515 no laboratório:
 
 ```
 Regra 100515 | nível 12
@@ -115,6 +117,8 @@ URL  https://192.168.20.100/login.php?user=admin&password=[REDACTED]&token=[REDA
 ```
 
 O payload do ataque continua visível para o analista; só os dados sensíveis somem.
+
+![Alerta da regra 100515 no Slack com a reputação do IP no AbuseIPDB](docs/img/slack-100515-abuseipdb.png)
 
 Para IPs públicos, o alerta também traz a reputação no [AbuseIPDB](https://www.abuseipdb.com/) (score de abuso, número de denúncias, país e provedor), o que ajuda a separar um scanner conhecido de um ataque direcionado. IPs privados nunca são consultados, cada IP é consultado no máximo uma vez a cada 24 h (cache), e se a consulta falhar o alerta sai do mesmo jeito, sem esse campo. A chave fica em `/var/ossec/etc/abuseipdb.key`; sem o arquivo, a consulta simplesmente não acontece. Mais detalhes em [`docs/LGPD.md`](docs/LGPD.md).
 

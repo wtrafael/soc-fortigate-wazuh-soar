@@ -136,6 +136,28 @@ Executada em 15/12/2026 com `tests/run-scenarios.sh`, a partir do Kali, cada cen
 | Syslog com TLS | envio simulado (TLS 1.2) | 100515 | linha gravada pelo rsyslog sem o cabeçalho; alerta com `location` = `/var/log/fortigate/fortigate.log`; IP em quarentena. Envio pelo próprio FortiGate não testado (licença de avaliação) |
 | Feed de CTI | IP real da Emerging Threats | 100550 | lista gerada com 14.992 entradas; log de tráfego com esse IP classificado como 100550 no `wazuh-logtest` |
 
+### Capturas
+
+As capturas foram tiradas no laboratório. Nome do equipamento, usuário administrativo, UUIDs e IPs públicos de terceiros estão desfocados.
+
+Bloqueio do WAF visto no FortiGate: assinatura "Generic Attacks" na requisição, perfil `waf-zhost`.
+
+![Log de WAF no FortiGate](img/fortigate-waf-log.png)
+
+IP colocado em quarentena pelo script: o objeto `Wazuh-Block-<ip>` dentro do grupo usado pela política de bloqueio, ao lado do placeholder.
+
+![Grupo Wazuh-Quarantine com o IP bloqueado](img/fortigate-quarantine-grupo.png)
+
+Bloqueio progressivo: terceira ocorrência do mesmo IP em 24 h, bloqueio renovado para 24 h e alerta 100582.
+
+![Alerta de IP reincidente no Slack](img/slack-100582-reincidente.png)
+
+Reputação no AbuseIPDB acrescentada ao alerta (IP de origem desfocado por ser de terceiro).
+
+![Alerta com reputação do AbuseIPDB](img/slack-100515-abuseipdb.png)
+
+### Log da execução
+
 Trecho do `active-responses.log` da execução (horário UTC):
 
 ```
