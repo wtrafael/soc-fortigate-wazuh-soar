@@ -49,6 +49,12 @@ Em vez de criar uma política por IP, existe uma única política de `deny` com 
 
 Bloqueio permanente automático gera mais problema do que resolve: IPs dinâmicos, NAT de operadora e falsos positivos acabam bloqueando gente legítima. Com timeout, o Wazuh chama o mesmo script com `delete` e o IP sai sozinho. Reincidência coloca de volta.
 
+O timeout fica só na memória do `wazuh-execd`. Se o manager reinicia no meio de uma quarentena, o `delete` nunca acontece. Por isso o script grava a validade no comentário do objeto (`expira=<epoch>`) e um cron roda `--cleanup` a cada 5 minutos para remover o que venceu.
+
+### API pela rede de gestão
+
+O manager tem uma segunda interface na rede de gestão e é por ela que chama a API do FortiGate. A interface da DMZ só aceita ping. O usuário de API tem perfil restrito a objetos de endereço e `trusthost` com o IP do manager nessa rede; mesmo que o token vaze, ele não altera políticas nem administra o equipamento.
+
 ### Allowlist e validação do IP
 
 Antes de chamar a API, o script:
@@ -73,31 +79,77 @@ A lista em `etc/lists/cti-malicious-ips` é compilada pelo Wazuh e consultada co
 
 ## Validação
 
-Cenários executados a partir do Kali (192.168.10.100 e 192.168.10.250) contra o zhost.
+Executada em 15/12/2026 com `tests/run-scenarios.sh`, a partir do Kali, cada cenário saindo de um IP diferente.
 
-| Cenário | Como reproduzir | Regra esperada | Resultado esperado |
+| Cenário | Origem | Regra | Resultado |
 |---|---|---|---|
-| IP listado na CTI | `curl -k https://<vip>/` a partir de 192.168.10.250 | 100550 | IP vai para a quarentena após o primeiro evento |
-| Injeção de comando | `curl -k "https://<vip>/?cmd=whoami;cat+/etc/passwd"` | 100517 | WAF bloqueia, IP em quarentena |
-| SQLi | `curl -k "https://<vip>/?id=1'+OR+'1'='1"` | 100515 | WAF bloqueia, IP em quarentena |
-| Rajada de ataques | 4+ requisições bloqueadas em menos de 60s | 100520 | alerta nível 14 |
-| Web shell | `sudo touch /var/www/html/teste_fim.php` no zhost | 100560 | alerta no Slack em poucos segundos |
-| Força bruta | 5+ requisições com 401 em 30s | 100570 | IP em quarentena |
-| Mascaramento | `curl -k "https://<vip>/login.php?user=admin&password=Teste123&token=eyJ...&cmd=whoami"` | 100517 | Slack mostra `password=[REDACTED]` e `token=[REDACTED]` |
-| Desbloqueio | aguardar 300s após qualquer quarentena | - | `delete` no active-responses.log e objeto removido no FortiGate |
+| IP listado na CTI | .250 | 100550, 100551 | primeira requisição passa (200), IP em quarentena em seguida |
+| SQLi | .101 | 100515 | 403 no WAF, IP em quarentena |
+| Injeção de comando | .102 | 100517 | 403 no WAF, IP em quarentena |
+| Rajada de SQLi/XSS | .103 | 100515 | 4 respostas 403 e a 5ª já sem resposta: quarentena em ~2s |
+| Força bruta em `/restrito/` | .104 | 100569 → 100570 | 6 respostas 401, IP em quarentena |
+| `?cmd=id` (não reconhecido pelo WAF) | .105 | 100561 | passou pelo WAF, detectado no access.log, IP em quarentena |
+| Quarentena ativa | .102 | - | conexão sem resposta (000) |
+| Web shell | zhost | 100560 | alerta no Slack em menos de 5s |
+| Mascaramento | .101 | 100515 | Slack mostrou `password=[REDACTED]&token=[REDACTED]&cpf=[REDACTED]` |
+| Remoção automática | todos | - | `delete` dos 6 IPs após 300s; acesso voltou (200) |
 
-Para conferir o lado do FortiGate durante o teste:
+Trecho do `active-responses.log` da execução (horário UTC):
 
 ```
-show firewall addrgrp Wazuh-Quarantine
+13:50:19 add 192.168.10.250: adicionado ao grupo Wazuh-Quarantine
+13:50:20 add 192.168.10.102: adicionado ao grupo Wazuh-Quarantine
+13:50:20 add 192.168.10.101: adicionado ao grupo Wazuh-Quarantine
+13:50:21 add 192.168.10.103: adicionado ao grupo Wazuh-Quarantine
+13:50:21 regra 100550: 192.168.10.250 já tem bloqueio ativo, execd abortou
+13:50:21 regra 100515: 192.168.10.103 já tem bloqueio ativo, execd abortou
+13:50:21 regra 100551: 192.168.10.250 já tem bloqueio ativo, execd abortou
+13:50:31 add 192.168.10.104: adicionado ao grupo Wazuh-Quarantine
+13:50:31 add 192.168.10.105: adicionado ao grupo Wazuh-Quarantine
+13:55:20 delete 192.168.10.102: removido da quarentena (timeout expirado)
+13:55:22 delete 192.168.10.101: removido da quarentena (timeout expirado)
+13:55:23 delete 192.168.10.250: removido da quarentena (timeout expirado)
+13:55:24 delete 192.168.10.103: removido da quarentena (timeout expirado)
+13:55:31 delete 192.168.10.104: removido da quarentena (timeout expirado)
+13:55:33 delete 192.168.10.105: removido da quarentena (timeout expirado)
 ```
 
-E no manager:
+As linhas `execd abortou` são o handshake `check_keys` funcionando: vários alertas chegaram para o mesmo IP e só o primeiro chamou a API.
+
+Para acompanhar durante o teste:
 
 ```bash
 sudo tail -f /var/ossec/logs/active-responses.log
-sudo tail -f /var/ossec/logs/alerts/alerts.json | jq 'select(.rule.id|startswith("1005"))'
+sudo tail -f /var/ossec/logs/alerts/alerts.json | jq -c 'select(.rule.id|startswith("1005")) | {id:.rule.id, lvl:.rule.level, src:.data.srcip}'
 ```
+
+E no FortiGate: `show firewall addrgrp Wazuh-Quarantine`.
+
+## Problemas encontrados
+
+Registro do que não funcionou de primeira e como foi resolvido.
+
+**Regras de WAF nunca disparavam.** O `wazuh-logtest` mostrou o log decodificado corretamente (`fortigate-firewall-v5`, com `subtype=waf`), mas classificado pela regra padrão 81620 ("URL Blocked by Firewall", nível 3). A 100510 usava `decoded_as` e era uma regra raiz; como a árvore da regra padrão casava antes, ela nunca era avaliada. Solução: `if_group fortigate`, pendurando a regra abaixo das padrão.
+
+**Grupos com nome parecido.** O `if_group` compara por trecho do nome. Um grupo chamado `web_attack` numa regra de WAF faria as regras de Apache (`if_group web`) virarem filhas dela. Os grupos das regras locais foram renomeados para não conter `web` nem `fortigate`.
+
+**O WAF bloqueava o site inteiro.** Duas causas, vistas nos detalhes do log do FortiGate:
+- o User-Agent do `curl` era bloqueado como "Bad Robot" (`direction=request`);
+- com User-Agent de navegador, o Apache respondia 200, mas o WAF bloqueava a **resposta** por "Information Disclosure" (`direction=response`), por causa do cabeçalho `Server` com a versão do Apache.
+
+A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou um falso positivo nas regras: o bloqueio de resposta contava para a correlação, e um visitante comum podia ir para a quarentena. Agora a 100510 considera só `direction=request` e a resposta tem a regra 100512, que não bloqueia.
+
+**Quarentena criada mas sem efeito.** A política de bloqueio tinha ID 2 e estava abaixo da política que libera o tráfego. O FortiGate avalia na ordem da lista; resolvido com `move 2 before 1`.
+
+**Regra de frequência precisa de N+1 eventos.** A 100570 (`frequency="5"`) só disparou no 6º evento. Na rajada de SQLi, a 100520 nem chegou a disparar porque o IP já estava em quarentena pela 100515 depois do primeiro evento. A correlação ficou documentada como útil para eventos que não bloqueiam sozinhos.
+
+**Bloqueios que nunca saíram.** O manager foi desligado com dois IPs em quarentena; ao ligar, eles continuavam bloqueados. Daí o `--cleanup` com validade gravada no objeto.
+
+**Código HTTP 500 ambíguo.** O FortiOS devolve 500 tanto para "objeto já existe" (erro -5) quanto para "objeto não encontrado" (erro -3). A primeira versão do script tratava qualquer 500 como "já existe" e escondia erros reais. Agora o script consulta antes de criar e registra o código e a mensagem do FortiOS quando algo falha.
+
+**Integração com o Slack filtrando por grupo.** O bloco `<integration>` estava com `<group>waf</group>`. Depois da mudança de nome dos grupos, nenhum alerta saía, e o FIM e o Apache nunca teriam saído. Trocado por `<level>9</level>`.
+
+**Relógio do FortiGate.** A VM estava com fuso do Pacífico e, depois de suspensa, com a data do dia anterior. Os logs chegavam ao Wazuh com horário inconsistente. Fuso e NTP agora fazem parte da configuração.
 
 ## O que mudaria em produção
 

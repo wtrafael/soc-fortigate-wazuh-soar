@@ -2,7 +2,9 @@
 
 Laboratório de defesa para uma aplicação web publicada em DMZ. O FortiGate faz a inspeção SSL e o WAF na entrada, manda os logs para o Wazuh, e o Wazuh correlaciona esses eventos com os logs do Apache e com o FIM do servidor. Quando uma regra de maior severidade dispara, um active response coloca o IP de origem em quarentena no FortiGate pela API REST e tira automaticamente depois de 5 minutos. Os alertas vão para um canal do Slack com dados pessoais e segredos mascarados.
 
-> Ambiente de laboratório. Todos os endereços são de redes privadas ou de documentação (RFC 5737). Os testes ofensivos descritos aqui foram feitos contra máquinas próprias; não reproduza contra sistemas sem autorização.
+Testado com **FortiOS 8.0.2** (VM) e **Wazuh 4.11.2**. Do primeiro bloqueio no WAF até o IP entrar em quarentena, o tempo medido foi de 1 a 2 segundos.
+
+> Ambiente de laboratório. Os endereços são de redes privadas ou de documentação (RFC 5737). Os testes ofensivos descritos aqui foram feitos contra máquinas próprias; não reproduza contra sistemas sem autorização.
 
 ## Topologia
 
@@ -13,16 +15,18 @@ flowchart LR
     F -->|syslog UDP 514| M[Wazuh Manager<br/>192.168.20.200]
     W -->|agente: FIM + logs Apache| M
     L[(lista CTI)] -.-> M
-    M -->|API REST: add/delete no grupo| F
+    M -->|API REST pela rede de gestão| F
     M -->|webhook, dados mascarados| S[Slack]
 ```
 
-| Máquina | Rede | Papel |
+| Máquina | Interface / rede | Papel |
 |---|---|---|
-| Kali | 192.168.10.0/24 (WAN do lab) | origem dos testes |
-| FortiGate | WAN 192.168.10.1 / DMZ 192.168.20.1 | inspeção SSL, WAF, política de quarentena |
+| FortiGate | port2 192.168.10.1 (testes), port3 192.168.20.1 (DMZ), port1 rede de gestão | inspeção SSL, WAF, política de quarentena |
+| Kali | 192.168.10.0/24 | origem dos testes |
 | zhost (Ubuntu + Apache) | 192.168.20.100, sem saída para a internet | aplicação alvo, agente Wazuh |
-| Wazuh Manager | 192.168.20.200 | regras, lista CTI, active response, integração Slack |
+| Wazuh Manager | 192.168.20.200 (DMZ) + uma interface na rede de gestão | regras, lista CTI, active response, integração Slack |
+
+A API do FortiGate é acessada pela rede de gestão, não pela DMZ. Assim a interface da DMZ não precisa aceitar HTTPS administrativo.
 
 ## Regras
 
@@ -30,24 +34,31 @@ Todas em [`wazuh-manager/rules/local_rules.xml`](wazuh-manager/rules/local_rules
 
 | ID | Nível | Gatilho | MITRE | Resposta |
 |---|:-:|---|---|---|
-| 100510 | 10 | qualquer bloqueio do WAF | T1190 | Slack |
-| 100515 | 12 | assinatura de SQLi ou XSS no WAF | T1190 | Slack + quarentena |
+| 100510 | 10 | bloqueio do WAF na requisição | T1190 | Slack |
+| 100512 | 5 | bloqueio do WAF na **resposta** do servidor | - | só registro |
+| 100515 | 12 | SQLi ou XSS | T1190 | Slack + quarentena |
 | 100516 | 9 | scanner / Bad Robot | T1595.002 | Slack |
-| 100517 | 12 | injeção de comando no WAF | T1190, T1059.004 | Slack + quarentena |
-| 100520 | 14 | 4+ bloqueios WAF do mesmo IP em 60s | T1190 | Slack + quarentena |
+| 100517 | 12 | injeção de comando | T1190, T1059.004 | Slack + quarentena |
+| 100520 | 14 | 5+ bloqueios WAF do mesmo IP em 60s | T1190 | Slack + quarentena |
 | 100550 / 100551 | 13 | IP de origem na lista CTI (FortiGate / Apache) | T1595 | Slack + quarentena |
 | 100560 | 14 | arquivo executável novo em `/var/www/html` (FIM) | T1505.003 | Slack |
 | 100561 | 15 | padrão de RCE na URL do access.log | T1190, T1059.004 | Slack + quarentena |
-| 100570 | 13 | 5+ respostas 401/403 do mesmo IP em 30s | T1110 | Slack + quarentena |
+| 100570 | 13 | 6+ respostas 401/403 do mesmo IP em 30s | T1110 | Slack + quarentena |
 
-A 100560 não bloqueia nada porque o evento de FIM não tem IP de origem; nesse caso a resposta é investigar o host.
+Alguns pontos sobre o desenho:
+
+- As regras de FortiGate ficam **abaixo** das regras padrão do Wazuh (`if_group fortigate`). Uma regra raiz com `decoded_as` nunca é avaliada, porque a regra padrão 81620 casa antes.
+- A 100512 existe porque o WAF também bloqueia respostas que expõem versão do servidor. Isso é problema de configuração do servidor, não ataque do cliente, e não pode colocar o visitante em quarentena.
+- A 100520 é útil sobretudo para eventos que não bloqueiam sozinhos, como scanner. Em SQLi e injeção de comando o IP já cai na quarentena no primeiro evento.
+- A 100560 não bloqueia nada porque o evento de FIM não tem IP de origem; nesse caso a resposta é investigar o host.
 
 ## Como funciona a quarentena
 
 [`fortigate-quarantine.py`](wazuh-manager/active-response/fortigate-quarantine.py) recebe o alerta do `wazuh-execd`:
 
-- **add**: valida o `srcip`, confere a allowlist, faz o handshake `check_keys` com o execd (que evita rodar de novo para um IP já bloqueado) e então cria o objeto `Wazuh-Block-<ip>` e o adiciona ao grupo `Wazuh-Quarantine`. Se o objeto ou a associação já existirem, registra no log e segue.
+- **add**: valida o `srcip`, confere a allowlist, faz o handshake `check_keys` com o execd (que evita rodar de novo para um IP já bloqueado), cria o objeto `Wazuh-Block-<ip>` com a data de validade no comentário e o adiciona ao grupo `Wazuh-Quarantine`. Antes de criar, consulta se o objeto e a associação já existem, em vez de presumir pelo código HTTP.
 - **delete**: chamado pelo próprio Wazuh quando o `<timeout>` de 300s expira. Remove o membro do grupo e apaga o objeto.
+- **--cleanup**: rodado pelo cron a cada 5 minutos. Remove os bloqueios cuja validade já passou. Cobre o caso em que o manager reinicia durante uma quarentena: o execd perde a fila de timeouts e o `delete` nunca acontece.
 
 O bloqueio é temporário de propósito. IP de cliente muda, e um falso positivo com bloqueio permanente vira chamado. Se o mesmo IP voltar a atacar, ele volta para a quarentena.
 
@@ -60,7 +71,15 @@ O [`custom-slack`](wazuh-manager/integrations/custom-slack) monta a mensagem e p
 - CPF e CNPJ formatados;
 - e-mails (fica só o domínio).
 
-Os campos também são truncados em 300 caracteres. Mais detalhes sobre tratamento de dados em [`docs/LGPD.md`](docs/LGPD.md).
+Exemplo real de um alerta da 100515 no laboratório:
+
+```
+Regra 100515 | nível 12
+FortiGate WAF: SQLi/XSS (SQL Injection (Extended)) de 192.168.10.101
+URL  https://192.168.20.100/login.php?user=admin&password=[REDACTED]&token=[REDACTED]&cpf=[REDACTED]&id=1'%20OR%20'1'='1
+```
+
+O payload do ataque continua visível para o analista; só os dados sensíveis somem. Mais detalhes em [`docs/LGPD.md`](docs/LGPD.md).
 
 ## Instalação
 
@@ -68,10 +87,23 @@ Os campos também são truncados em 300 caracteres. Mais detalhes sobre tratamen
 
 Os comandos estão em [`fortigate/cli-configuration.txt`](fortigate/cli-configuration.txt). Resumo:
 
-1. Perfil de inspeção SSL de **entrada** com o certificado do servidor (`server-cert-mode replace`). O perfil pronto `deep-inspection` serve para tráfego de saída.
-2. Grupo `Wazuh-Quarantine` e política de `deny` com origem nesse grupo, acima da política WAN → DMZ.
-3. Usuário de API com perfil restrito a objetos de endereço e `trusthost` apontando só para o Wazuh Manager.
-4. Syslog em formato padrão (key=value) para o Wazuh.
+1. Fuso horário e NTP.
+2. Perfil de inspeção SSL de **entrada** com o certificado do servidor (`server-cert-mode replace`).
+3. Perfil WAF próprio, clonado do `default`.
+4. Grupo `Wazuh-Quarantine` e política de `deny` **acima** da política que libera o tráfego.
+5. Usuário de API com perfil restrito a objetos de endereço e `trusthost` só com o IP do manager.
+6. Syslog em formato padrão (key=value) para o Wazuh.
+
+### Servidor web (zhost)
+
+Esconda a versão do Apache, senão o próprio WAF bloqueia as respostas por "Information Disclosure":
+
+```bash
+sudo sed -i 's/^ServerTokens .*/ServerTokens Prod/; s/^ServerSignature .*/ServerSignature Off/' /etc/apache2/conf-available/security.conf
+sudo a2enconf security && sudo systemctl reload apache2
+```
+
+Mescle [`wazuh-agent/ossec.conf`](wazuh-agent/ossec.conf) com a configuração do agente e reinicie com `sudo systemctl restart wazuh-agent`.
 
 ### Wazuh Manager
 
@@ -85,6 +117,9 @@ sudo install -o root -g wazuh -m 750 wazuh-manager/active-response/fortigate-qua
 sudo install -o root -g wazuh -m 640 wazuh-manager/active-response/fortigate-quarantine.conf.example /var/ossec/etc/fortigate-quarantine.conf
 sudo nano /var/ossec/etc/fortigate-quarantine.conf   # FGT_URL, FGT_TOKEN, CA_FILE, ALLOWLIST
 
+# limpeza de bloqueios vencidos
+echo '*/5 * * * * root /var/ossec/active-response/bin/fortigate-quarantine.py --cleanup' | sudo tee /etc/cron.d/fortigate-quarantine
+
 # integração Slack
 sudo install -o root -g wazuh -m 750 wazuh-manager/integrations/custom-slack /var/ossec/integrations/
 ```
@@ -95,32 +130,29 @@ Inclua o bloco de [`wazuh-manager/ossec.conf`](wazuh-manager/ossec.conf) no `/va
 sudo /var/ossec/bin/wazuh-analysisd -t && sudo systemctl restart wazuh-manager
 ```
 
-### Agente (zhost)
-
-Mescle [`wazuh-agent/ossec.conf`](wazuh-agent/ossec.conf) com a configuração do agente e reinicie com `sudo systemctl restart wazuh-agent`.
-
 ## Testes
 
-Os scripts têm testes que rodam sem Wazuh nem FortiGate:
+Testes dos scripts, sem Wazuh nem FortiGate:
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
-Para testar as regras, use o `wazuh-logtest` com linhas reais de log. Para o active response isolado:
+Regras: use o `wazuh-logtest` com uma linha real de log (capture com `tcpdump -A -n -i any udp port 514`).
+
+Cenários de ataque, a partir do Kali, cada um saindo de um IP diferente:
 
 ```bash
-cat tests/ar-add.json | sudo /var/ossec/active-response/bin/fortigate-quarantine.py
-sudo tail /var/ossec/logs/active-responses.log
+sudo ./tests/run-scenarios.sh 192.168.20.100 eth0
 ```
 
-Os cenários executados no laboratório e os resultados estão em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md#validação).
+Os resultados da validação e os problemas encontrados no caminho estão em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md#validação).
 
 ## Limitações conhecidas
 
 - O bloqueio é reativo: a primeira requisição do atacante chega ao WAF e gera o log que dispara a regra. A lista CTI só antecipa o bloqueio para IPs já conhecidos.
 - O script trata só IPv4. IPv6 exigiria `firewall/address6` e `addrgrp6`.
-- O nome do decoder (`fortigate-firewall-v5`) e os campos extraídos dependem da versão do FortiOS e do Wazuh; valide com `wazuh-logtest` antes.
+- Assinaturas de WAF não pegam tudo: `?cmd=id` passou pelo WAF no laboratório e só foi detectado no log do Apache (100561). Por isso as duas camadas.
 - Syslog em UDP não é cifrado. Em produção, prefira TCP com TLS ou um coletor intermediário.
 - A lista CTI é estática. Em produção, alimente a partir de um feed e recompile periodicamente.
 
@@ -136,5 +168,5 @@ wazuh-manager/
   ossec.conf          trechos para o ossec.conf do manager
 wazuh-agent/          configuração do agente no servidor web
 docs/                 arquitetura, validação e LGPD
-tests/                testes dos scripts
+tests/                testes dos scripts e roteiro de ataque
 ```
