@@ -77,6 +77,26 @@ O bloqueio é temporário de propósito. IP de cliente muda, e um falso positivo
 
 Durações e janela ficam em `TIERS` e `OFFENSE_WINDOW` no arquivo de configuração. O histórico (`STATE_FILE`) guarda só IP e horários das ocorrências dentro da janela; o resto é apagado a cada gravação. Bloqueios acima de 5 minutos são removidos pelo `--cleanup`, então podem durar até 5 minutos além do previsto.
 
+## Lista de IPs maliciosos (CTI)
+
+As regras 100550/100551 consultam `etc/lists/cti-malicious-ips`, gerada uma vez por dia pelo `--update-cti` a partir de:
+
+| Fonte | Conteúdo |
+|---|---|
+| [Spamhaus DROP](https://www.spamhaus.org/drop/) | redes sequestradas ou operadas por criminosos |
+| [abuse.ch Feodo Tracker](https://feodotracker.abuse.ch/blocklist/) | C2 de botnets (quase vazio desde as operações policiais de 2021 e 2024, mantido por ser confiável) |
+| [Emerging Threats](https://rules.emergingthreats.net/blockrules/) | IPs comprometidos reportados |
+
+Durante a geração:
+
+- redes privadas, reservadas e de documentação são descartadas, assim como qualquer coisa que se sobreponha à `ALLOWLIST`;
+- o CDB do Wazuh só entende prefixos em fronteira de octeto (/8, /16, /24, /32), então uma /20 vira 16 entradas /24, sem ampliar o bloqueio;
+- se uma fonte falhar, as entradas dela da lista anterior são mantidas e sai um alerta (100581);
+- entradas manuais ficam em `cti-local` e sempre entram na lista;
+- a lista só é regravada (e o Wazuh reiniciado) quando muda, e o `wazuh-analysisd -t` valida antes; se recusar, a versão anterior volta.
+
+A Spamhaus pede que a lista não seja baixada mais de uma vez por hora; uma vez por dia é suficiente. Na primeira execução no laboratório a lista ficou com 14.992 entradas (13.207 da Spamhaus após a expansão para /24, 1.777 da Emerging Threats, 5 do Feodo Tracker).
+
 ## Alertas no Slack e dados pessoais
 
 O [`custom-slack`](wazuh-manager/integrations/custom-slack) monta a mensagem e passa **todo** texto (inclusive a descrição da regra) por um filtro que mascara:
@@ -125,7 +145,7 @@ Mescle [`wazuh-agent/ossec.conf`](wazuh-agent/ossec.conf) com a configuração d
 ```bash
 # regras e lista CTI
 sudo cp wazuh-manager/rules/local_rules.xml /var/ossec/etc/rules/
-sudo cp wazuh-manager/lists/cti-malicious-ips /var/ossec/etc/lists/
+sudo install -o root -g wazuh -m 660 wazuh-manager/lists/cti-local /var/ossec/etc/lists/
 
 # active response
 sudo install -o root -g wazuh -m 750 wazuh-manager/active-response/fortigate-quarantine.py /var/ossec/active-response/bin/
@@ -137,7 +157,13 @@ sudo nano /var/ossec/etc/fortigate-quarantine.conf   # FGT_URL, FGT_TOKEN, ALLOW
 sudo install -o root -g wazuh -m 660 wazuh-manager/decoders/fortigate_quarantine_decoder.xml /var/ossec/etc/decoders/
 
 # limpeza de bloqueios vencidos e verificação de saúde
-echo '*/5 * * * * root /var/ossec/active-response/bin/fortigate-quarantine.py --cleanup --healthcheck' | sudo tee /etc/cron.d/fortigate-quarantine
+printf '%s\n' \
+  '*/5 * * * * root /var/ossec/active-response/bin/fortigate-quarantine.py --cleanup --healthcheck' \
+  '23 6 * * * root /var/ossec/active-response/bin/fortigate-quarantine.py --update-cti' \
+  | sudo tee /etc/cron.d/fortigate-quarantine
+
+# primeira geração da lista CTI (precisa de acesso à internet)
+sudo /var/ossec/active-response/bin/fortigate-quarantine.py --update-cti
 
 # integração Slack
 sudo install -o root -g wazuh -m 750 wazuh-manager/integrations/custom-slack /var/ossec/integrations/
@@ -178,11 +204,11 @@ Os resultados da validação e os problemas encontrados no caminho estão em [`d
 - O syslog só é aceito do IP do FortiGate (`<allowed-ips>`). Uma faixa larga ali permitiria que qualquer máquina injetasse eventos e provocasse quarentena.
 - O `--healthcheck` roda no próprio manager. Se o manager inteiro cair, ninguém avisa; isso precisa de um monitoramento externo (Zabbix, por exemplo).
 - Syslog em UDP não é cifrado. Em produção, prefira TCP com TLS ou um coletor intermediário.
-- A lista CTI é estática. Em produção, alimente a partir de um feed e recompile periodicamente.
+- O reinício diário do Wazuh para recarregar a lista CTI interrompe a análise por alguns segundos e descarta os timeouts pendentes do active response (o `--cleanup` cobre esse caso).
 
 ## Roadmap
 
-- Lista CTI alimentada por feed (AbuseIPDB ou MISP), com recompilação agendada.
+- Integração com MISP ou AbuseIPDB para enriquecer a lista CTI com fontes que exigem chave de API.
 - Suporte a IPv6 no script de quarentena (`firewall/address6` e `addrgrp6`).
 - Syslog por TCP com TLS entre FortiGate e Wazuh.
 - Monitoramento externo do manager, para cobrir o caso em que o próprio `--healthcheck` para.
@@ -195,7 +221,7 @@ fortigate/            comandos CLI do FortiGate
 wazuh-manager/
   rules/              regras locais
   decoders/           decoder do log do script de quarentena
-  lists/              lista CTI (formato CDB)
+  lists/              entradas manuais da lista CTI (cti-local)
   active-response/    script de quarentena + config de exemplo
   integrations/       integração Slack
   ossec.conf          trechos para o ossec.conf do manager

@@ -119,6 +119,41 @@ class ProgressiveTest(unittest.TestCase):
         self.assertEqual(ar.fmt_duration(86400), "24h")
 
 
+class CtiTest(unittest.TestCase):
+    def net(self, cidr):
+        return ipaddress.ip_network(cidr)
+
+    def test_cdb_keys_octet_boundaries(self):
+        self.assertEqual(ar.cdb_keys(self.net("8.8.8.8/32")), ["8.8.8.8"])
+        self.assertEqual(ar.cdb_keys(self.net("8.8.8.0/24")), ["8.8.8."])
+        self.assertEqual(ar.cdb_keys(self.net("8.8.0.0/16")), ["8.8."])
+
+    def test_cdb_keys_expands_without_widening(self):
+        keys = ar.cdb_keys(self.net("1.10.16.0/20"))
+        self.assertEqual(len(keys), 16)
+        self.assertEqual(keys[0], "1.10.16.")
+        self.assertEqual(keys[-1], "1.10.31.")
+        self.assertEqual(len(ar.cdb_keys(self.net("8.8.8.0/30"))), 4)
+
+    def test_cdb_keys_rejects_huge(self):
+        self.assertEqual(ar.cdb_keys(self.net("4.0.0.0/6")), [])
+
+    def test_parse_spamhaus(self):
+        text = '{"cidr":"1.10.16.0/20","sblid":"SBL1"}\n{"type":"metadata","timestamp":1}\n'
+        self.assertEqual(ar.parse_feed(text, "spamhaus"), [(self.net("1.10.16.0/20"), "SBL1")])
+
+    def test_parse_text(self):
+        text = "# comentario\n8.8.8.8\nlixo\n9.9.9.0/24 ; ref\n"
+        nets = [n for n, _ in ar.parse_feed(text, "text")]
+        self.assertEqual(nets, [self.net("8.8.8.8/32"), self.net("9.9.9.0/24")])
+
+    def test_filters(self):
+        feeds = {"x": [(self.net("10.0.0.0/8"), ""), (self.net("192.0.2.1/32"), ""),
+                       (self.net("8.8.8.8/32"), ""), (self.net("9.9.9.9/32"), "")]}
+        entries = ar.build_cti_entries(feeds, [self.net("9.9.9.0/24")])
+        self.assertEqual(entries, {"8.8.8.8": "x"})
+
+
 class ExpiryTest(unittest.TestCase):
     def test_parse(self):
         self.assertEqual(ar.expiry_from_comment("Wazuh active response expira=1797343532"), 1797343532)

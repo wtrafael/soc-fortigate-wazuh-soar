@@ -97,7 +97,11 @@ A chamada à API do FortiGate valida o certificado (`VERIFY_TLS=true`, com `CA_F
 
 ### Lista CTI em CDB
 
-A lista em `etc/lists/cti-malicious-ips` é compilada pelo Wazuh e consultada com `address_match_key`, que aceita IP e CIDR. No repositório ela tem um IP do próprio laboratório e endereços de documentação (RFC 5737), para não publicar IPs reais de terceiros como maliciosos.
+A lista em `etc/lists/cti-malicious-ips` é compilada pelo Wazuh na inicialização e consultada com `address_match_key`. Esse tipo de consulta só entende prefixos em fronteira de octeto (`10.` = /8, `10.1.` = /16, `10.1.2.` = /24, IP completo = /32), não CIDR arbitrário. Por isso o `--update-cti` expande cada rede para a fronteira menor seguinte: uma /20 vira 16 entradas /24. Arredondar para /16 seria mais simples, mas bloquearia endereços que nenhuma fonte apontou.
+
+A lista é gerada a partir de três fontes públicas (Spamhaus DROP, abuse.ch Feodo Tracker e Emerging Threats), mais um arquivo de entradas manuais (`cti-local`). No repositório só vai o arquivo manual, com um IP do laboratório e endereços de documentação (RFC 5737), para não publicar IPs reais de terceiros como maliciosos.
+
+Como o Wazuh só recarrega o CDB ao iniciar, o script reinicia o manager quando a lista muda, depois de validar com `wazuh-analysisd -t`. A atualização roda uma vez por dia, de madrugada.
 
 ## Validação
 
@@ -116,6 +120,8 @@ Executada em 15/12/2026 com `tests/run-scenarios.sh`, a partir do Kali, cada cen
 | Mascaramento | .101 | 100515 | Slack mostrou `password=[REDACTED]&token=[REDACTED]&cpf=[REDACTED]` |
 | Remoção automática | todos | - | `delete` dos 6 IPs após 300s; acesso voltou (200) |
 | Scanner (User-Agent do `curl`) | .106 | 100516 → 100520 | 5 respostas 403, correlação no 5º evento, IP em quarentena |
+| Bloqueio progressivo | .98 (manual) | - | 1ª ocorrência removida no `delete`; 2ª mantida por 1 h; 3ª renovada para 24 h com alerta 100582 |
+| Feed de CTI | IP real da Emerging Threats | 100550 | lista gerada com 14.992 entradas; log de tráfego com esse IP classificado como 100550 no `wazuh-logtest` |
 
 Trecho do `active-responses.log` da execução (horário UTC):
 
@@ -182,6 +188,8 @@ A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou 
 - a licença de avaliação limita o número de perfis SSL, e criar um novo falhou com `reached the maximum number of entries`. O perfil `custom-deep-inspection` foi convertido, já que não pode ser renomeado (`Can not rename a static table`);
 - o modo `replace` não aceita as isenções por categoria que vêm no perfil padrão (`can't support category exempt`); foi preciso limpar o `ssl-exempt`;
 - os certificados gerados com `openssl req -x509` padrão saem como `CA:TRUE`. O FortiGate importa, mas não lista para seleção no perfil (`entry not found in datasource`). Regenerados como certificado de servidor (`CA:FALSE`, `serverAuth`).
+
+**CTI sem conseguir baixar as listas.** Com `curl` as três fontes respondiam 200, mas o script falhava com `CERTIFICATE_VERIFY_FAILED`. O script roda com o Python embutido do Wazuh, que não usa o repositório de certificados do sistema. O download passou a apontar explicitamente para `/etc/ssl/certs/ca-certificates.crt`, como a integração do Slack já fazia. Como nenhuma fonte respondeu, a lista anterior foi mantida e os erros viraram alerta: o comportamento de falha funcionou antes do caminho feliz.
 
 **Relógio do FortiGate.** A VM estava com fuso do Pacífico e, depois de suspensa, com a data do dia anterior. Os logs chegavam ao Wazuh com horário inconsistente. Fuso e NTP agora fazem parte da configuração.
 

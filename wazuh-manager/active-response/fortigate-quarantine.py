@@ -9,6 +9,9 @@
 #   --healthcheck  confere API, certificado, token e o destino do syslog do
 #                  FortiGate. Qualquer falha vira uma linha "erro:" no log, que
 #                  o Wazuh transforma em alerta (regra 100581).
+#   --update-cti   baixa as listas públicas de IPs maliciosos, gera a lista CDB
+#                  usada pelas regras 100550/100551 e reinicia o Wazuh se mudou.
+#                  Uma vez por dia (a Spamhaus pede no máximo uma por hora).
 #
 # Configuração em /var/ossec/etc/fortigate-quarantine.conf (root:wazuh, 640).
 # O wazuh-execd não repassa variáveis de ambiente customizadas para os scripts,
@@ -20,6 +23,7 @@ import json
 import os
 import re
 import ssl
+import subprocess
 import sys
 import time
 import urllib.error
@@ -56,6 +60,12 @@ def load_conf():
         "TIERS": "",
         "OFFENSE_WINDOW": "86400",
         "STATE_FILE": "/var/ossec/var/fortigate-quarantine/offenses.json",
+        # Feed de CTI (--update-cti)
+        "CTI_FEEDS": "spamhaus_drop,feodo,et_compromised",
+        "CTI_LIST": "/var/ossec/etc/lists/cti-malicious-ips",
+        "CTI_LOCAL": "/var/ossec/etc/lists/cti-local",
+        "CTI_MAX_ENTRIES": "300000",
+        "CTI_RESTART": "true",
         # IP para onde o FortiGate deve mandar o syslog; usado pelo --healthcheck
         "SYSLOG_SERVER": "",
     }
@@ -275,6 +285,172 @@ def healthcheck(fgt, group, expected_syslog):
             f"syslog do FortiGate em {server or '-'} (status {status or '-'}), esperado {expected_syslog}")
 
 
+# ---------------------------------------------------------------------------
+# Feed de CTI
+# ---------------------------------------------------------------------------
+
+CTI_SOURCES = {
+    # Redes sequestradas ou operadas por criminosos. JSON, uma rede por linha.
+    "spamhaus_drop": ("https://www.spamhaus.org/drop/drop_v4.json", "spamhaus"),
+    # C2 de botnets rastreadas pelo abuse.ch. Um IP por linha.
+    "feodo": ("https://feodotracker.abuse.ch/downloads/ipblocklist.txt", "text"),
+    # IPs comprometidos reportados pela Emerging Threats. Um IP por linha.
+    "et_compromised": ("https://rules.emergingthreats.net/blockrules/compromised-ips.txt", "text"),
+}
+
+
+# O Python embutido do Wazuh não usa o repositório de CAs do sistema; sem
+# apontar para ele, nenhum certificado público é reconhecido.
+SYSTEM_CA = "/etc/ssl/certs/ca-certificates.crt"
+
+
+def download(url, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": "wazuh-cti-update/1.0"})
+    cafile = SYSTEM_CA if os.path.exists(SYSTEM_CA) else None
+    ctx = ssl.create_default_context(cafile=cafile)
+    with urllib.request.urlopen(req, context=ctx, timeout=timeout) as r:
+        return r.read().decode("utf-8", errors="replace")
+
+
+def parse_feed(text, fmt):
+    """Devolve [(rede, referência)] de um feed. Linhas inválidas são ignoradas."""
+    nets = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        ref = ""
+        if fmt == "spamhaus":
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            raw, ref = obj.get("cidr"), obj.get("sblid") or ""
+            if not raw:
+                continue  # linha de metadados
+        else:
+            raw = line.split()[0].split(";")[0]
+        try:
+            nets.append((ipaddress.ip_network(raw, strict=False), ref))
+        except ValueError:
+            continue
+    return nets
+
+
+def cdb_keys(net):
+    """Converte uma rede IPv4 em chaves de CDB do Wazuh.
+
+    O address_match_key só entende prefixos em fronteira de octeto
+    ("10." = /8, "10.1." = /16, "10.1.2." = /24, "10.1.2.3" = /32). Uma /20
+    vira 16 chaves /24; arredondar para /16 bloquearia endereços legítimos.
+    Redes maiores que /8 são recusadas por serem amplas demais.
+    """
+    if net.version != 4 or net.prefixlen < 8:
+        return []
+    target = 32 if net.prefixlen > 24 else ((net.prefixlen + 7) // 8) * 8
+    keys = []
+    for sub in net.subnets(new_prefix=target) if target != net.prefixlen else [net]:
+        octets = str(sub.network_address).split(".")
+        keys.append(".".join(octets) if target == 32 else ".".join(octets[: target // 8]) + ".")
+    return keys
+
+
+def build_cti_entries(feeds, allowlist):
+    """feeds: {nome: [(rede, ref)]}. Devolve {chave: valor} filtrado."""
+    entries = {}
+    for name, nets in feeds.items():
+        for net, ref in nets:
+            if net.version != 4 or not net.is_global:
+                continue  # privadas, reservadas, documentação etc.
+            if any(net.overlaps(a) for a in allowlist):
+                continue
+            value = f"{name}_{ref}" if ref else name
+            for key in cdb_keys(net):
+                entries.setdefault(key, value)
+    return entries
+
+
+def read_cdb(path):
+    entries = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and ":" in line:
+                    k, v = line.split(":", 1)
+                    entries.setdefault(k, v)
+    except FileNotFoundError:
+        pass
+    return entries
+
+
+def update_cti(conf):
+    allowlist = [ipaddress.ip_network(n.strip(), strict=False)
+                 for n in conf["ALLOWLIST"].split(",") if n.strip()]
+    wanted = [n.strip() for n in conf["CTI_FEEDS"].split(",") if n.strip()]
+    current = read_cdb(conf["CTI_LIST"])
+
+    feeds, failed, counts = {}, [], {}
+    for name in wanted:
+        if name not in CTI_SOURCES:
+            log(f"erro: cti: fonte desconhecida '{name}' em CTI_FEEDS")
+            continue
+        url, fmt = CTI_SOURCES[name]
+        try:
+            feeds[name] = parse_feed(download(url), fmt)
+        except Exception as exc:
+            failed.append(name)
+            log(f"erro: cti: falha ao baixar {name}: {type(exc).__name__}: {exc}")
+
+    if wanted and len(failed) == len(wanted):
+        log("erro: cti: nenhuma fonte disponível, lista atual mantida")
+        return
+
+    entries = build_cti_entries(feeds, allowlist)
+    for name in feeds:
+        counts[name] = sum(1 for v in entries.values() if v == name or v.startswith(name + "_"))
+    # Fonte que falhou hoje: mantém o que ela tinha na lista anterior
+    for k, v in current.items():
+        if any(v == f or v.startswith(f + "_") for f in failed):
+            entries.setdefault(k, v)
+    # Entradas manuais têm prioridade e não passam pelos filtros
+    entries.update(read_cdb(conf["CTI_LOCAL"]))
+
+    limit = int(conf["CTI_MAX_ENTRIES"])
+    if len(entries) > limit:
+        log(f"erro: cti: {len(entries)} entradas passam do limite {limit}, lista atual mantida")
+        return
+    if entries == current:
+        log(f"cti: sem mudanças ({len(entries)} entradas)")
+        return
+
+    path = conf["CTI_LIST"]
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("".join(f"{k}:{v}\n" for k, v in sorted(entries.items())))
+    if os.path.exists(path):
+        os.replace(path, path + ".bak")
+    os.replace(tmp, path)
+    try:
+        import grp
+        os.chown(path, 0, grp.getgrnam("wazuh").gr_gid)
+        os.chmod(path, 0o660)
+    except (KeyError, PermissionError):
+        pass
+
+    detail = ", ".join(f"{n} {c}" for n, c in counts.items())
+    if conf["CTI_RESTART"].lower() != "true":
+        log(f"cti: lista atualizada, {len(entries)} entradas ({detail}); reinicie o Wazuh para aplicar")
+        return
+    check = subprocess.run(["/var/ossec/bin/wazuh-analysisd", "-t"], capture_output=True, text=True)
+    if check.returncode != 0:
+        os.replace(path + ".bak", path)
+        log("erro: cti: wazuh-analysisd -t recusou a lista nova, versão anterior restaurada")
+        return
+    subprocess.run(["systemctl", "restart", "wazuh-manager"], check=True)
+    log(f"cti: lista atualizada, {len(entries)} entradas ({detail}), Wazuh reiniciado")
+
+
 def handle_alert(conf):
     data = json.loads(sys.stdin.readline())
     command = data.get("command")
@@ -331,6 +507,8 @@ def main():
     group = urllib.parse.quote(conf["GROUP_NAME"], safe="")
     if "--cleanup" in args:
         cleanup(fgt, group)
+    if "--update-cti" in args:
+        update_cti(conf)
     if "--healthcheck" in args:
         try:
             healthcheck(fgt, group, conf["SYSLOG_SERVER"])
