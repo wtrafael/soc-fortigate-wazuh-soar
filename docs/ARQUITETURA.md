@@ -41,6 +41,15 @@ sequenceDiagram
 
 O perfil `deep-inspection` que vem pronto no FortiGate re-assina o tráfego com a CA da Fortinet, o que faz sentido para tráfego de saída dos usuários. Para um servidor publicado, o cliente espera o certificado do próprio site, então o perfil usa `server-cert-mode replace` com o certificado do zhost importado no FortiGate.
 
+Visto do cliente, antes e depois da mudança:
+
+```
+antes:  subject=CN=zhost  issuer=... CN=Fortinet Untrusted CA
+depois: subject=CN=zhost  issuer=CN=zhost
+```
+
+Nos dois casos o WAF inspeciona o conteúdo (a página normal responde 200 e o ataque, 403); a diferença é que agora o cliente recebe o certificado do próprio servidor.
+
 ### Quarentena por grupo de endereços
 
 Em vez de criar uma política por IP, existe uma única política de `deny` com origem no grupo `Wazuh-Quarantine`, acima da política WAN → DMZ. O script só mexe em objetos de endereço e na lista de membros do grupo. Isso permite que o usuário de API tenha permissão apenas em `address`, sem acesso a políticas.
@@ -71,7 +80,7 @@ O `wazuh-execd` não repassa variáveis de ambiente customizadas para os scripts
 
 ### Verificação TLS ligada por padrão
 
-A chamada à API do FortiGate valida o certificado (`VERIFY_TLS=true`, com `CA_FILE`). Desligar só faz sentido em laboratório com certificado autoassinado, e o script deixa isso explícito no arquivo de configuração.
+A chamada à API do FortiGate valida o certificado (`VERIFY_TLS=true`, com `CA_FILE`). O certificado de fábrica do FortiGate não serve para isso porque não tem o IP de gestão no SAN; a interface de gestão usa um certificado próprio (`admin-server-cert`), e o manager confia nele pelo `CA_FILE`. Sem isso, quem estivesse no caminho entre manager e FortiGate poderia capturar o token da API.
 
 ### Lista CTI em CDB
 
@@ -155,6 +164,11 @@ A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou 
 **Integração com o Slack filtrando por grupo.** O bloco `<integration>` estava com `<group>waf</group>`. Depois da mudança de nome dos grupos, nenhum alerta saía, e o FIM e o Apache nunca teriam saído. Trocado por `<level>9</level>`.
 
 **IP de gestão trocado pelo DHCP.** A interface de gestão do FortiGate e a do manager estavam em DHCP. Depois de reiniciar as VMs, o FortiGate recebeu outro IP e a quarentena parou: o `active-responses.log` registrou `No route to host`, mas nenhum alerta saiu, e os ataques seguintes só seriam bloqueados pelo WAF, sem quarentena. Os dois agora têm IP fixo, fora da faixa distribuída pelo DHCP da rede (para evitar conflito), e o `trusthost` do usuário de API aponta para o IP fixo do manager.
+
+**Inspeção SSL de entrada na VM de avaliação.** Três bloqueios seguidos ao configurar o perfil:
+- a licença de avaliação limita o número de perfis SSL, e criar um novo falhou com `reached the maximum number of entries`. O perfil `custom-deep-inspection` foi convertido, já que não pode ser renomeado (`Can not rename a static table`);
+- o modo `replace` não aceita as isenções por categoria que vêm no perfil padrão (`can't support category exempt`); foi preciso limpar o `ssl-exempt`;
+- os certificados gerados com `openssl req -x509` padrão saem como `CA:TRUE`. O FortiGate importa, mas não lista para seleção no perfil (`entry not found in datasource`). Regenerados como certificado de servidor (`CA:FALSE`, `serverAuth`).
 
 **Relógio do FortiGate.** A VM estava com fuso do Pacífico e, depois de suspensa, com a data do dia anterior. Os logs chegavam ao Wazuh com horário inconsistente. Fuso e NTP agora fazem parte da configuração.
 

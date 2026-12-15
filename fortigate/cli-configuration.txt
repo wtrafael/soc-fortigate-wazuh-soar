@@ -25,22 +25,48 @@ config system ntp
 end
 
 # ---------------------------------------------------------------------------
-# 1. Inspeção SSL para tráfego de ENTRADA (proteção do servidor)
-#    Para o WAF enxergar HTTPS publicado, o FortiGate usa o certificado do
-#    próprio servidor (importe antes em System > Certificates).
-#    O perfil pronto "deep-inspection" é para tráfego de saída e re-assina
-#    com a CA da Fortinet.
+# 1. Certificados e inspeção SSL de ENTRADA (proteção do servidor)
+#
+#    Para o WAF enxergar HTTPS publicado, o FortiGate termina o TLS com o
+#    certificado do próprio site (modo "Protecting SSL Server").
+#    O perfil pronto "deep-inspection" é para tráfego de saída: re-assina com
+#    uma CA da Fortinet, e o cliente recebe "Fortinet Untrusted CA".
+#
+#    Os certificados precisam ser de servidor (CA:FALSE). Gerados com o
+#    padrão do "openssl req -x509" (CA:TRUE), eles são importados, mas não
+#    aparecem para seleção no perfil nem na interface de gestão.
+#
+#    Gerar (em qualquer máquina com openssl; apague as chaves depois de importar):
+#
+#      openssl req -x509 -newkey rsa:2048 -nodes -days 825 -sha256 #        -keyout zhost-srv.key -out zhost-srv.crt -subj "/CN=zhost" #        -addext "subjectAltName=IP:192.168.20.100,DNS:zhost" #        -addext "basicConstraints=critical,CA:FALSE" #        -addext "keyUsage=critical,digitalSignature,keyEncipherment" #        -addext "extendedKeyUsage=serverAuth"
+#
+#    Repita para a interface de gestão (fgt-mgmt-srv, SAN com o IP de gestão).
+#    Importe em System > Certificates > Create/Import > Certificate.
 # ---------------------------------------------------------------------------
 config firewall ssl-ssh-profile
     edit "inbound-zhost"
+        config ssl-exempt
+            purge
+        end
+        set server-cert-mode replace
+        set server-cert "zhost-srv"
         config https
             set ports 443
             set status deep-inspection
             set unsupported-ssl-version block
         end
-        set server-cert-mode replace
-        set server-cert "zhost"
     next
+end
+
+# VM com licença de avaliação: o número de perfis SSL é limitado e o
+# "edit" de um perfil novo falha com "reached the maximum number of entries".
+# Nesse caso, use "custom-deep-inspection" no lugar de "inbound-zhost"
+# (ele não pode ser renomeado). O "purge" das isenções é necessário porque o
+# modo replace não aceita isenção por categoria; responda "y" à confirmação.
+
+# Certificado da interface de gestão (permite VERIFY_TLS=true no Wazuh)
+config system global
+    set admin-server-cert "fgt-mgmt-srv"
 end
 
 # ---------------------------------------------------------------------------

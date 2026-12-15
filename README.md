@@ -88,7 +88,7 @@ O payload do ataque continua visível para o analista; só os dados sensíveis s
 Os comandos estão em [`fortigate/cli-configuration.txt`](fortigate/cli-configuration.txt). Resumo:
 
 1. Fuso horário e NTP.
-2. Perfil de inspeção SSL de **entrada** com o certificado do servidor (`server-cert-mode replace`).
+2. Certificados de servidor (`CA:FALSE`) para o site e para a interface de gestão, e perfil de inspeção SSL de **entrada** (`server-cert-mode replace`).
 3. Perfil WAF próprio, clonado do `default`.
 4. Grupo `Wazuh-Quarantine` e política de `deny` **acima** da política que libera o tráfego.
 5. Usuário de API com perfil restrito a objetos de endereço e `trusthost` só com o IP do manager.
@@ -115,7 +115,8 @@ sudo cp wazuh-manager/lists/cti-malicious-ips /var/ossec/etc/lists/
 # active response
 sudo install -o root -g wazuh -m 750 wazuh-manager/active-response/fortigate-quarantine.py /var/ossec/active-response/bin/
 sudo install -o root -g wazuh -m 640 wazuh-manager/active-response/fortigate-quarantine.conf.example /var/ossec/etc/fortigate-quarantine.conf
-sudo nano /var/ossec/etc/fortigate-quarantine.conf   # FGT_URL, FGT_TOKEN, CA_FILE, ALLOWLIST
+sudo install -o root -g wazuh -m 640 fgt-mgmt-srv.crt /var/ossec/etc/fortigate-ca.pem   # certificado da gestão do FortiGate
+sudo nano /var/ossec/etc/fortigate-quarantine.conf   # FGT_URL, FGT_TOKEN, ALLOWLIST
 
 # limpeza de bloqueios vencidos
 echo '*/5 * * * * root /var/ossec/active-response/bin/fortigate-quarantine.py --cleanup' | sudo tee /etc/cron.d/fortigate-quarantine
