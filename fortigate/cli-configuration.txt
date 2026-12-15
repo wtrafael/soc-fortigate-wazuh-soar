@@ -1,36 +1,70 @@
-# Configuração do FortiGate usada no laboratório (FortiOS 7.x).
-# Ajuste nomes de interface, VIP e certificados ao seu ambiente antes de colar.
-# port1 = WAN | port2 = DMZ
+# Configuração do FortiGate usada no laboratório (FortiOS 8.0, VM, sem múltiplos VDOMs).
+# Ajuste nomes de interface, endereços e certificados ao seu ambiente antes de colar.
+#
+#   port1  gestão / saída       (rede de gestão, IP fixo)
+#   port2  rede de teste        192.168.10.1/24   (Kali)
+#   port3  DMZ                  192.168.20.1/24   (zhost e Wazuh Manager)
+
+# ---------------------------------------------------------------------------
+# 0. Relógio
+#    Com fuso ou hora errados, os logs chegam ao Wazuh com horário diferente do
+#    dos outros sistemas e a análise do incidente fica confusa.
+# ---------------------------------------------------------------------------
+config system global
+    set timezone America/Sao_Paulo
+end
+
+config system ntp
+    set ntpsync enable
+    set type custom
+    config ntpserver
+        edit 1
+            set server "a.st1.ntp.br"
+        next
+    end
+end
 
 # ---------------------------------------------------------------------------
 # 1. Inspeção SSL para tráfego de ENTRADA (proteção do servidor)
-#    Para o WAF enxergar HTTPS publicado na DMZ, o FortiGate precisa do
-#    certificado do próprio servidor (modo "protecting SSL server").
+#    Para o WAF enxergar HTTPS publicado, o FortiGate usa o certificado do
+#    próprio servidor (importe antes em System > Certificates).
 #    O perfil pronto "deep-inspection" é para tráfego de saída e re-assina
-#    com a CA da Fortinet, o que quebra a confiança do cliente.
+#    com a CA da Fortinet.
 # ---------------------------------------------------------------------------
 config firewall ssl-ssh-profile
-    edit "inbound-web-dmz"
-        set comment "Inspecao de entrada para o servidor web da DMZ"
+    edit "inbound-zhost"
         config https
             set ports 443
             set status deep-inspection
+            set unsupported-ssl-version block
         end
         set server-cert-mode replace
-        set server-cert "zhost-web-cert"
+        set server-cert "zhost"
     next
 end
 
 # ---------------------------------------------------------------------------
-# 2. Grupo de quarentena (membros adicionados/removidos pela API)
-#    Algumas versões do FortiOS não aceitam grupo vazio; o objeto
-#    quarantine-placeholder (0.0.0.0/32) evita esse problema e não casa
-#    com tráfego real.
+# 2. Perfil WAF próprio
+#    Clone o perfil "default" (GUI: Security Profiles > Web Application
+#    Firewall > Clone) com o nome waf-zhost. Mantenha "block" em SQL Injection,
+#    XSS, Generic Attacks e Bad Robot.
+#    Observação: a classe "Information Disclosure" bloqueia RESPOSTAS que
+#    expõem versão do servidor. Corrija no servidor (ServerTokens Prod) em vez
+#    de desligar a assinatura.
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# 3. Grupo de quarentena
+#    Algumas versões do FortiOS não aceitam grupo vazio; o placeholder aponta
+#    para um endereço de documentação que nunca aparece em tráfego real.
 # ---------------------------------------------------------------------------
 config firewall address
     edit "quarantine-placeholder"
-        set subnet 0.0.0.0 255.255.255.255
+        set subnet 192.0.2.254 255.255.255.255
         set comment "Placeholder para manter o grupo nao vazio"
+    next
+    edit "zhost"
+        set subnet 192.168.20.100 255.255.255.255
     next
 end
 
@@ -42,18 +76,16 @@ config firewall addrgrp
 end
 
 # ---------------------------------------------------------------------------
-# 3. Política de bloqueio
-#    "edit 0" cria com o próximo ID livre, sem sobrescrever a política 1.
-#    Depois mova para cima da política WAN -> DMZ:
-#      config firewall policy
-#          move <id_novo> before <id_politica_wan_dmz>
-#      end
+# 4. Políticas
+#    O FortiGate avalia as políticas na ordem da lista, não pelo ID.
+#    A de quarentena precisa estar ACIMA da que libera o tráfego, senão o IP
+#    bloqueado continua passando.
 # ---------------------------------------------------------------------------
 config firewall policy
     edit 0
         set name "Block-Wazuh-Quarantine"
-        set srcintf "port1"
-        set dstintf "port2"
+        set srcintf "port2"
+        set dstintf "port3"
         set action deny
         set srcaddr "Wazuh-Quarantine"
         set dstaddr "all"
@@ -61,11 +93,36 @@ config firewall policy
         set service "ALL"
         set logtraffic all
     next
+    edit 0
+        set name "Teste-to-zhost-WAF"
+        set srcintf "port2"
+        set dstintf "port3"
+        set action accept
+        set srcaddr "all"
+        set dstaddr "zhost"
+        set schedule "always"
+        set service "HTTPS"
+        set utm-status enable
+        set inspection-mode proxy
+        set ssl-ssh-profile "inbound-zhost"
+        set waf-profile "waf-zhost"
+        set logtraffic all
+    next
 end
 
+# Confira a ordem (a de quarentena deve aparecer primeiro):
+#   show firewall policy | grep name
+# Se precisar reordenar:
+#   config firewall policy
+#       move <id_quarentena> before <id_liberacao>
+#   end
+
 # ---------------------------------------------------------------------------
-# 4. Usuário de API com privilégio mínimo
-#    Só leitura/escrita em objetos de endereço, e só a partir do Wazuh Manager.
+# 5. Usuário de API com privilégio mínimo
+#    Só leitura/escrita em objetos de endereço, e só a partir do IP do
+#    Wazuh Manager na rede de gestão. Nunca use super_admin aqui.
+#    Sem múltiplos VDOMs, o usuário fica no root automaticamente
+#    (o comando "set vdom" não existe nesse modo).
 # ---------------------------------------------------------------------------
 config system accprofile
     edit "wazuh-soar-profile"
@@ -79,10 +136,9 @@ end
 config system api-user
     edit "wazuh-soar"
         set accprofile "wazuh-soar-profile"
-        set vdom "root"
         config trusthost
             edit 1
-                set ipv4-trusthost 192.168.20.200 255.255.255.255
+                set ipv4-trusthost 192.0.2.135 255.255.255.255
             next
         end
     next
@@ -92,9 +148,9 @@ end
 # execute api-user generate-key wazuh-soar
 
 # ---------------------------------------------------------------------------
-# 5. Envio de logs para o Wazuh Manager
-#    Formato padrão (key=value), que é o que os decoders de FortiGate do
-#    Wazuh esperam. CEF exigiria outros decoders.
+# 6. Envio de logs para o Wazuh Manager
+#    Formato padrão (key=value), que é o que o decoder fortigate-firewall-v5
+#    do Wazuh entende.
 # ---------------------------------------------------------------------------
 config log syslogd setting
     set status enable
