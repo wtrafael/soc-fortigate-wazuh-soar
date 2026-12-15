@@ -1,6 +1,6 @@
 <!--
-  Decoder para as linhas que o fortigate-quarantine.py e o soc-retencao.sh
-  gravam em /var/ossec/logs/active-responses.log, por exemplo:
+  Decoder para as linhas que o fortigate-quarantine.py, o soc-retencao.sh e o
+  soc-heartbeat.sh gravam em /var/ossec/logs/active-responses.log, por exemplo:
 
     2026/12/15 14:10:04 fortigate-quarantine: erro: URLError: ...
     2026/12/15 13:50:20 fortigate-quarantine: add 192.168.10.102: adicionado ao grupo ...
@@ -9,7 +9,7 @@
   Instalação: /var/ossec/etc/decoders/fortigate_quarantine_decoder.xml
 -->
 <decoder name="fortigate-quarantine">
-  <prematch type="pcre2">^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} (fortigate-quarantine|soc-retencao): </prematch>
+  <prematch type="pcre2">^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} (fortigate-quarantine|soc-retencao|soc-heartbeat): </prematch>
 </decoder>
 
 <decoder name="fortigate-quarantine-fields">

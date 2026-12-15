@@ -65,6 +65,7 @@ Alguns pontos sobre o desenho:
 - **add**: valida o `srcip`, confere a allowlist, faz o handshake `check_keys` com o execd (que evita rodar de novo para um IP já bloqueado), registra a ocorrência e calcula a duração do bloqueio, cria o objeto `Wazuh-Block-<ip>` com a data de validade no comentário e o adiciona ao grupo `Wazuh-Quarantine`. Antes de criar, consulta se o objeto e a associação já existem, em vez de presumir pelo código HTTP.
 - **delete**: chamado pelo próprio Wazuh quando o `<timeout>` de 300s expira. Se a validade gravada no objeto ainda não passou (reincidente), mantém o bloqueio; senão, remove o membro do grupo e apaga o objeto.
 - **--cleanup**: rodado pelo cron a cada 5 minutos. Remove os bloqueios cuja validade já passou. Cobre o caso em que o manager reinicia durante uma quarentena: o execd perde a fila de timeouts e o `delete` nunca acontece.
+- **Heartbeat externo** ([`soc-heartbeat.sh`](wazuh-manager/heartbeat/soc-heartbeat.sh)): a cada 5 minutos confere serviços, processos do Wazuh e disco, e avisa o [Healthchecks.io](https://healthchecks.io/). Se os avisos pararem (manager desligado, travado ou sem rede), o alerta sai de fora, por e-mail ou Slack. É o único ponto que nada rodando no próprio manager consegue cobrir.
 - **--healthcheck**: também pelo cron. Confere se a API responde com certificado válido e token aceito, se o syslog do FortiGate aponta para o manager e, com `SYSLOG_TLS=true`, se está com TLS. Qualquer falha vira um alerta no Slack (regra 100581). Sem isso, a quarentena pode parar sem que ninguém perceba.
 
 ![Grupo Wazuh-Quarantine no FortiGate com um IP bloqueado pelo Wazuh](docs/img/fortigate-quarantine-membros.png)
@@ -213,6 +214,15 @@ sudo nano /var/ossec/etc/abuseipdb.key        # cole só a chave, sem aspas
 sudo install -d -o wazuh -g wazuh -m 750 /var/ossec/var/abuseipdb
 ```
 
+**Heartbeat externo.** No [Healthchecks.io](https://healthchecks.io/), crie um check com período de 5 minutos e tolerância (grace) de 10 minutos, para não alertar durante reinícios planejados, e ligue a notificação ao canal desejado. Depois:
+
+```bash
+sudo install -o root -g root -m 750 wazuh-manager/heartbeat/soc-heartbeat.sh /usr/local/sbin/
+sudo install -o root -g root -m 600 wazuh-manager/heartbeat/soc-heartbeat.conf.example /etc/soc-heartbeat.conf
+sudo nano /etc/soc-heartbeat.conf      # HC_URL com a URL de ping do check
+echo '*/5 * * * * root /usr/local/sbin/soc-heartbeat.sh' | sudo tee /etc/cron.d/soc-heartbeat
+```
+
 **Retenção** (prazos e motivos em [`docs/LGPD.md`](docs/LGPD.md#retenção)):
 
 ```bash
@@ -276,14 +286,13 @@ Os resultados da validação e os problemas encontrados no caminho estão em [`d
 - Só IPv4. IPv6 está fora do escopo do projeto: o laboratório não usa IPv6, e o script ignora (e registra) alertas com origem IPv6.
 - Assinaturas de WAF não pegam tudo: `?cmd=id` passou pelo WAF no laboratório e só foi detectado no log do Apache (100561). Por isso as duas camadas.
 - O rsyslog só aceita conexões do FortiGate e do próprio manager (`$AllowedSender`). Uma origem aberta ali permitiria que qualquer máquina injetasse eventos e provocasse quarentena.
-- O `--healthcheck` roda no próprio manager. Se o manager inteiro cair, ninguém avisa; isso precisa de um monitoramento externo (Zabbix, por exemplo).
+- O heartbeat depende de um serviço externo e de saída para a internet. Sem internet, ele alerta como se o manager tivesse caído, o que no caso é correto: os alertas do Slack também não sairiam.
 - O envio com TLS a partir do FortiGate não foi testado no laboratório: a VM usa licença de avaliação, que só permite criptografia fraca e recusou a importação da CA. O restante do caminho (TLS até o rsyslog, arquivo, Wazuh, regra e quarentena) foi validado com [`tests/send-tls-syslog.py`](tests/send-tls-syslog.py), que simula o FortiGate. Nessa VM o lab segue com syslog UDP e `SYSLOG_TLS=false`.
 - O reinício diário do Wazuh para recarregar a lista CTI interrompe a análise por alguns segundos e descarta os timeouts pendentes do active response (o `--cleanup` cobre esse caso).
 
 ## Roadmap
 
 - Integração com MISP para compartilhar e receber indicadores.
-- Monitoramento externo do manager, para cobrir o caso em que o próprio `--healthcheck` para.
 
 ## Estrutura
 
@@ -294,6 +303,7 @@ wazuh-manager/
   decoders/           decoder do log do script de quarentena
   rsyslog/            recepção do syslog com TLS, AppArmor e rotação
   retention/          retenção: políticas ISM do indexer, limpeza do manager e logrotate
+  heartbeat/          heartbeat externo do manager
   lists/              entradas manuais da lista CTI (cti-local)
   active-response/    script de quarentena + config de exemplo
   integrations/       integração Slack

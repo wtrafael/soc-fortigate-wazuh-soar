@@ -75,7 +75,9 @@ Duas peças cobrem isso:
 - o script grava `erro:` no `active-responses.log` sempre que uma chamada falha. Um decoder próprio e a regra 100581 transformam essas linhas em alerta no Slack, com `ignore="1800"` para não repetir mais de uma vez a cada 30 minutos enquanto a falha durar;
 - o `--healthcheck`, a cada 5 minutos pelo cron, testa a API mesmo sem nenhum ataque acontecendo e compara o destino do syslog configurado no FortiGate com o esperado (`SYSLOG_SERVER`). Para isso o usuário de API ganhou só leitura da configuração de log.
 
-O que isso não cobre é o manager inteiro fora do ar; para isso é preciso um monitoramento externo.
+Isso não cobre o manager inteiro fora do ar: se ele cai, nada nele avisa. Para esse caso há um heartbeat externo, no modelo de "dead man's switch": a cada 5 minutos o manager confere serviços, processos do Wazuh e disco, e avisa o Healthchecks.io, com sucesso ou com a lista do que falhou. Se os avisos param, quem alerta é o serviço externo. A tolerância de 10 minutos cobre os reinícios planejados, como o da atualização diária da lista CTI.
+
+O aviso leva só o estado dos serviços; nenhum IP ou conteúdo de alerta sai do servidor. A URL de ping fica num arquivo legível só pelo root, porque quem a tiver consegue mandar "está tudo bem" em nome do manager.
 
 ### Syslog com TLS por meio do rsyslog
 
@@ -141,6 +143,7 @@ Executada em 15/12/2026 com `tests/run-scenarios.sh`, a partir do Kali, cada cen
 | Bloqueio progressivo | .98 (manual) | - | 1ª ocorrência removida no `delete`; 2ª mantida por 1 h; 3ª renovada para 24 h com alerta 100582 |
 | Syslog com TLS | envio simulado (TLS 1.2) | 100515 | linha gravada pelo rsyslog sem o cabeçalho; alerta com `location` = `/var/log/fortigate/fortigate.log`; IP em quarentena. Envio pelo próprio FortiGate não testado (licença de avaliação) |
 | Retenção | manager e indexer | 100581 | script sem nada a remover dentro do prazo; prazo inválido recusado com alerta; políticas ISM aplicadas a 6 índices de alertas e 6 de monitoramento/estatísticas sem falhas |
+| Heartbeat externo | manager | 100581 | aviso de sucesso a cada 5 min; com o rsyslog parado, aviso de falha (`serviço rsyslog: inactive`), check em "down" e notificação no Slack; de volta a "up" ao religar |
 | Feed de CTI | IP real da Emerging Threats | 100550 | lista gerada com 14.992 entradas; log de tráfego com esse IP classificado como 100550 no `wazuh-logtest` |
 
 ### Capturas
@@ -162,6 +165,10 @@ Bloqueio progressivo: terceira ocorrência do mesmo IP em 24 h, bloqueio renovad
 Reputação no AbuseIPDB acrescentada ao alerta (IP de origem desfocado por ser de terceiro).
 
 ![Alerta com reputação do AbuseIPDB](img/slack-100515-abuseipdb.png)
+
+Heartbeat externo: o Healthchecks.io avisa quando o manager volta a mandar sinal, com o diagnóstico enviado pelo script.
+
+![Notificação do Healthchecks.io no Slack](img/healthchecks-heartbeat.png)
 
 ### Log da execução
 
@@ -245,7 +252,7 @@ A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou 
 
 ## O que mudaria em produção
 
-- Monitoramento externo do manager (Zabbix, por exemplo), já que o `--healthcheck` roda nele mesmo.
+- Monitoramento de métricas e tendência (Zabbix ou Prometheus), além do heartbeat: crescimento do indexer, fila do analysisd, eventos por segundo.
 - Lista CTI alimentada por feed (MISP, AbuseIPDB, etc.) com recompilação agendada.
 - Suporte a IPv6 no script.
 - Escalonamento de TTL para reincidentes (5 min, depois 1 h, depois 24 h).

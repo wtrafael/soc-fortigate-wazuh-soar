@@ -182,7 +182,7 @@
   <rule id="100581" level="12" ignore="1800">
     <if_sid>100580</if_sid>
     <field name="ar_status">^erro$</field>
-    <description>Automação do SOC com falha (quarentena, healthcheck, CTI ou retenção): $(ar_msg)</description>
+    <description>Automação do SOC com falha (quarentena, healthcheck, CTI, retenção ou heartbeat): $(ar_msg)</description>
     <group>integration_failure,</group>
   </rule>
 

@@ -1,0 +1,11 @@
+# Copie para /etc/soc-heartbeat.conf (root:root 600).
+# URL de ping do check no Healthchecks.io (Settings > Ping URL). É um segredo.
+HC_URL=https://hc-ping.com/COLE-O-UUID-AQUI
+
+# Serviços systemd que precisam estar ativos
+SERVICES="wazuh-manager wazuh-indexer wazuh-dashboard filebeat rsyslog"
+# Processos internos do Wazuh (wazuh-control status)
+DAEMONS="wazuh-analysisd wazuh-remoted wazuh-execd wazuh-logcollector wazuh-integratord wazuh-db"
+# Uso de disco máximo (%) nos caminhos abaixo
+DISK_PATHS="/ /var"
+DISK_MAX=85

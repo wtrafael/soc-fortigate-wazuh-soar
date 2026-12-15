@@ -24,7 +24,7 @@ jobs:
         run: python3 tests/check_xml.py
 
       - name: Sintaxe dos scripts shell
-        run: bash -n tests/run-scenarios.sh && bash -n wazuh-manager/retention/soc-retencao.sh
+        run: bash -n tests/run-scenarios.sh && bash -n wazuh-manager/retention/soc-retencao.sh && bash -n wazuh-manager/heartbeat/soc-heartbeat.sh
 
   segredos:
     runs-on: ubuntu-latest
