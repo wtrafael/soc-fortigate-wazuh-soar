@@ -1,0 +1,21 @@
+{
+  "policy": {
+    "description": "Retenção de eventos brutos, monitoramento e estatísticas do Wazuh: 30 dias",
+    "default_state": "ativo",
+    "states": [
+      {
+        "name": "ativo",
+        "actions": [],
+        "transitions": [{ "state_name": "apagar", "conditions": { "min_index_age": "30d" } }]
+      },
+      {
+        "name": "apagar",
+        "actions": [{ "delete": {} }],
+        "transitions": []
+      }
+    ],
+    "ism_template": [
+      { "index_patterns": ["wazuh-archives-*", "wazuh-monitoring-*", "wazuh-statistics-*"], "priority": 100 }
+    ]
+  }
+}

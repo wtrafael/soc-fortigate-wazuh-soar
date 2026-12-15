@@ -1,0 +1,10 @@
+# Copie para /var/ossec/etc/soc-retencao.conf (root:wazuh 640).
+# Prazos em dias para os arquivos locais do manager. Os alertas para consulta
+# ficam no Wazuh Indexer, com prazo próprio (política ISM).
+
+# Alertas em arquivo (/var/ossec/logs/alerts)
+ALERTS_DAYS=30
+# Eventos brutos em arquivo (/var/ossec/logs/archives), se o logall for ligado
+ARCHIVES_DAYS=30
+# ossec.log rotacionado pelo próprio Wazuh (/var/ossec/logs/ossec)
+OSSEC_LOG_DAYS=90

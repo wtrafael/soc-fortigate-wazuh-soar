@@ -1,0 +1,19 @@
+{
+  "policy": {
+    "description": "Retenção dos alertas do Wazuh: 90 dias",
+    "default_state": "ativo",
+    "states": [
+      {
+        "name": "ativo",
+        "actions": [],
+        "transitions": [{ "state_name": "apagar", "conditions": { "min_index_age": "90d" } }]
+      },
+      {
+        "name": "apagar",
+        "actions": [{ "delete": {} }],
+        "transitions": []
+      }
+    ],
+    "ism_template": [{ "index_patterns": ["wazuh-alerts-*"], "priority": 100 }]
+  }
+}

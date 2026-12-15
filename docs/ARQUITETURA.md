@@ -89,6 +89,12 @@ Um alerta de SQLi vindo de um IP com centenas de denúncias no AbuseIPDB provave
 
 Três cuidados: só IPs públicos são consultados (IP interno não sai do ambiente); há cache de 24 h, porque o plano gratuito limita as consultas diárias e o mesmo atacante costuma gerar vários alertas; e qualquer falha (timeout, cota esgotada) resulta num alerta sem o campo, nunca num alerta perdido. A chave fica num arquivo próprio em vez do `<api_key>` do `ossec.conf`, porque o Wazuh repassa o `<api_key>` como argumento de linha de comando.
 
+### Retenção com prazo mínimo
+
+O Wazuh guarda alertas e logs indefinidamente. A retenção ficou dividida por onde o dado mora: os alertas de consulta no indexer, com política de ciclo de vida (ISM), e os arquivos locais do manager com um script diário e `logrotate`. Os alertas em arquivo ficam menos tempo no manager (30 dias) que no indexer (90), porque a consulta acontece no indexer; o arquivo local só serve para reprocessamento.
+
+O script recusa prazo abaixo de 7 dias ou valor inválido e, nesses casos, não apaga nada e gera alerta. Um erro de digitação no arquivo de configuração não pode apagar o histórico de um incidente em andamento.
+
 ### Allowlist e validação do IP
 
 Antes de chamar a API, o script:
@@ -134,6 +140,7 @@ Executada em 15/12/2026 com `tests/run-scenarios.sh`, a partir do Kali, cada cen
 | Scanner (User-Agent do `curl`) | .106 | 100516 → 100520 | 5 respostas 403, correlação no 5º evento, IP em quarentena |
 | Bloqueio progressivo | .98 (manual) | - | 1ª ocorrência removida no `delete`; 2ª mantida por 1 h; 3ª renovada para 24 h com alerta 100582 |
 | Syslog com TLS | envio simulado (TLS 1.2) | 100515 | linha gravada pelo rsyslog sem o cabeçalho; alerta com `location` = `/var/log/fortigate/fortigate.log`; IP em quarentena. Envio pelo próprio FortiGate não testado (licença de avaliação) |
+| Retenção | manager e indexer | 100581 | script sem nada a remover dentro do prazo; prazo inválido recusado com alerta; políticas ISM aplicadas a 6 índices de alertas e 6 de monitoramento/estatísticas sem falhas |
 | Feed de CTI | IP real da Emerging Threats | 100550 | lista gerada com 14.992 entradas; log de tráfego com esse IP classificado como 100550 no `wazuh-logtest` |
 
 ### Capturas
@@ -231,6 +238,8 @@ A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou 
 - o rsyslog, mesmo rodando como root na validação, não lia os certificados: o perfil AppArmor do Ubuntu não inclui `/etc/rsyslog-tls`. Resolvido com um ajuste em `/etc/apparmor.d/local/`;
 - o Wazuh foi reiniciado antes de o rsyslog criar o arquivo, e o logcollector registrou `Could not open file`. O arquivo agora é criado na instalação;
 - o `openssl s_client` em pipe encerrava a conexão antes de mandar a linha, de forma intermitente; o teste passou a usar um envio próprio em Python (`tests/send-tls-syslog.py`).
+
+**API do indexer recusando `localhost`.** As chamadas para criar as políticas de retenção voltavam vazias: com `curl -s`, o erro de TLS ficava escondido. Com `-sS` apareceu `no alternative certificate subject name matches target hostname 'localhost'`: o certificado do indexer é emitido para o endereço do `network.host` (`127.0.0.1`). Os comandos passaram a usar esse endereço, sem desligar a verificação.
 
 **Relógio do FortiGate.** A VM estava com fuso do Pacífico e, depois de suspensa, com a data do dia anterior. Os logs chegavam ao Wazuh com horário inconsistente. Fuso e NTP agora fazem parte da configuração.
 

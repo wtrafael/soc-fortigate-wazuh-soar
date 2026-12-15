@@ -25,10 +25,31 @@ Uma solução de monitoramento de segurança trata dados pessoais o tempo todo, 
 - **Listas públicas de ameaças.** O `--update-cti` baixa listas públicas de redes e IPs maliciosos. Um IP desses pode ser o de uma pessoa com o equipamento comprometido; a lista serve só para decidir bloqueios temporários, é substituída a cada atualização e mantém a referência da fonte em cada entrada.
 - **Dados de exemplo fictícios.** IPs de laboratório (RFC 1918) e de documentação (RFC 5737); nenhum dado real de pessoa ou organização.
 
+## Retenção
+
+O Wazuh não apaga nada por padrão. Os prazos abaixo estão aplicados no laboratório e ficam em arquivos de configuração do repositório; ajuste conforme a política da organização.
+
+| Dado | Onde fica | Prazo | Mecanismo |
+|---|---|---|---|
+| Alertas para consulta | Wazuh Indexer (`wazuh-alerts-*`) | 90 dias | política ISM `wazuh-retencao` |
+| Eventos brutos, monitoramento e estatísticas | Wazuh Indexer (`wazuh-archives-*`, `wazuh-monitoring-*`, `wazuh-statistics-*`) | 30 dias | política ISM `wazuh-curto` |
+| Alertas em arquivo | manager, `/var/ossec/logs/alerts` | 30 dias | `soc-retencao.sh` (cron diário) |
+| Eventos brutos em arquivo (se `logall` for ligado) | manager, `/var/ossec/logs/archives` | 30 dias | `soc-retencao.sh` |
+| Log do próprio Wazuh | manager, `/var/ossec/logs/ossec` | 90 dias | `soc-retencao.sh` |
+| Bloqueios e envios ao Slack | manager, `active-responses.log` e `integrations.log` | cerca de 90 dias (13 semanas) | `logrotate` |
+| Syslog bruto do FortiGate | manager, `/var/log/fortigate` | 7 dias | `logrotate` |
+| Histórico de reincidência | manager, `offenses.json` | 24 horas | o próprio script, a cada gravação |
+| Cache de reputação (AbuseIPDB) | manager | 24 horas | a própria integração |
+| Lista CTI | manager | substituída a cada dia | `--update-cti` |
+
+Os prazos do manager têm mínimo de 7 dias no script: um valor menor ou inválido no arquivo de configuração não apaga nada e gera alerta. A política ISM vale para índices novos e foi aplicada também aos existentes na instalação.
+
+Fica de fora, por depender de cada ambiente: os logs locais do FortiGate (ajustáveis em `config log disk setting`) e o histórico do canal do Slack (configuração de retenção do workspace).
+
 ## Pontos para quem for implantar
 
 - **Base legal.** O tratamento para segurança da informação costuma se apoiar em legítimo interesse (art. 7º, IX) e no dever de segurança do art. 46 da LGPD. Registre isso no inventário de dados (ROPA) da organização.
-- **Retenção.** Defina por quanto tempo ficam `alerts.json`, `archives.json`, `active-responses.log` e os logs do FortiGate. O Wazuh não apaga nada por padrão; use política de ILM no indexer e rotação no manager.
+- **Retenção.** Os prazos da seção anterior são um ponto de partida de laboratório. Alinhe com o encarregado e com exigências do setor (PCI DSS, por exemplo, pede um ano de logs de auditoria).
 - **Acesso ao canal do Slack.** Restrinja aos analistas de segurança e configure retenção de mensagens no workspace.
 - **Transferência internacional.** O envio para o Slack é transferência internacional (art. 33). Confira se o contrato com o fornecedor cobre isso.
 - **Logs do WAF no FortiGate.** O mascaramento deste projeto vale só para o Slack. Os logs brutos no FortiGate e no Wazuh continuam com a URL completa; proteja o acesso a eles.

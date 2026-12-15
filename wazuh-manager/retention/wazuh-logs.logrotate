@@ -1,0 +1,14 @@
+# Instalação: /etc/logrotate.d/wazuh-soc
+# Logs gravados pelos scripts deste projeto; o Wazuh não rotaciona estes dois.
+# copytruncate: os scripts reabrem o arquivo a cada linha, mas o Wazuh lê o
+# active-responses.log continuamente, e o truncate mantém o mesmo arquivo.
+/var/ossec/logs/active-responses.log /var/ossec/logs/integrations.log {
+    su wazuh wazuh
+    weekly
+    rotate 13
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}

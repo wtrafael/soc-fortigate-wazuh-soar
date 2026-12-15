@@ -23,8 +23,8 @@ jobs:
       - name: Sintaxe dos XML do Wazuh
         run: python3 tests/check_xml.py
 
-      - name: Sintaxe do roteiro de cenários
-        run: bash -n tests/run-scenarios.sh
+      - name: Sintaxe dos scripts shell
+        run: bash -n tests/run-scenarios.sh && bash -n wazuh-manager/retention/soc-retencao.sh
 
   segredos:
     runs-on: ubuntu-latest

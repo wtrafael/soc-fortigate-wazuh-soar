@@ -213,6 +213,30 @@ sudo nano /var/ossec/etc/abuseipdb.key        # cole só a chave, sem aspas
 sudo install -d -o wazuh -g wazuh -m 750 /var/ossec/var/abuseipdb
 ```
 
+**Retenção** (prazos e motivos em [`docs/LGPD.md`](docs/LGPD.md#retenção)):
+
+```bash
+# manager: limpeza diária dos arquivos locais e rotação dos logs da automação
+sudo install -o root -g root -m 750 wazuh-manager/retention/soc-retencao.sh /usr/local/sbin/
+sudo install -o root -g wazuh -m 640 wazuh-manager/retention/soc-retencao.conf.example /var/ossec/etc/soc-retencao.conf
+sudo install -m 644 wazuh-manager/retention/wazuh-logs.logrotate /etc/logrotate.d/wazuh-soc
+echo '41 7 * * * root /usr/local/sbin/soc-retencao.sh' | sudo tee /etc/cron.d/soc-retencao
+
+# indexer: políticas de ciclo de vida (pede a senha do admin do indexer a cada comando).
+# Use o endereço que aparece em network.host no opensearch.yml: o certificado do
+# indexer é emitido para ele, e "localhost" falha na verificação.
+CA=/etc/wazuh-indexer/certs/root-ca.pem
+for p in wazuh-retencao:ism-wazuh-retencao.json wazuh-curto:ism-wazuh-curto.json; do
+  sudo curl -s --cacert $CA -u admin -X PUT "https://127.0.0.1:9200/_plugins/_ism/policies/${p%%:*}" \
+    -H 'Content-Type: application/json' -d @"wazuh-manager/retention/${p#*:}"; echo
+done
+# aplica também aos índices que já existem
+sudo curl -s --cacert $CA -u admin -X POST "https://127.0.0.1:9200/_plugins/_ism/add/wazuh-alerts-*" \
+  -H 'Content-Type: application/json' -d '{"policy_id":"wazuh-retencao"}'; echo
+sudo curl -s --cacert $CA -u admin -X POST "https://127.0.0.1:9200/_plugins/_ism/add/wazuh-monitoring-*,wazuh-statistics-*" \
+  -H 'Content-Type: application/json' -d '{"policy_id":"wazuh-curto"}'; echo
+```
+
 Inclua o bloco de [`wazuh-manager/ossec.conf`](wazuh-manager/ossec.conf) no `/var/ossec/etc/ossec.conf` com a URL real do webhook. Depois:
 
 ```bash
@@ -260,7 +284,6 @@ Os resultados da validação e os problemas encontrados no caminho estão em [`d
 
 - Integração com MISP para compartilhar e receber indicadores.
 - Monitoramento externo do manager, para cobrir o caso em que o próprio `--healthcheck` para.
-- Política de retenção de logs alinhada ao [`docs/LGPD.md`](docs/LGPD.md).
 
 ## Estrutura
 
@@ -270,6 +293,7 @@ wazuh-manager/
   rules/              regras locais
   decoders/           decoder do log do script de quarentena
   rsyslog/            recepção do syslog com TLS, AppArmor e rotação
+  retention/          retenção: políticas ISM do indexer, limpeza do manager e logrotate
   lists/              entradas manuais da lista CTI (cti-local)
   active-response/    script de quarentena + config de exemplo
   integrations/       integração Slack
