@@ -25,6 +25,15 @@ ALLOWLIST=192.168.20.1/32,192.168.20.200/32,192.0.2.0/24
 # Usado pelo --cleanup para remover bloqueios que o execd perdeu ao reiniciar.
 TTL=300
 
+# Bloqueio progressivo: duração (s) da 1ª, 2ª e 3ª ocorrência em diante,
+# contadas dentro de OFFENSE_WINDOW. O execd remove após o <timeout>; bloqueios
+# mais longos ficam até o --cleanup do cron (granularidade de 5 min).
+# Deixe TIERS vazio para usar sempre o TTL.
+TIERS=300,3600,86400
+OFFENSE_WINDOW=86400
+# Histórico de ocorrências (só IP e horários dentro da janela)
+STATE_FILE=/var/ossec/var/fortigate-quarantine/offenses.json
+
 # IP para onde o FortiGate deve enviar o syslog (o IP do manager na DMZ).
 # O --healthcheck alerta se a configuração do FortiGate for diferente.
 # Requer leitura de configuração de log no perfil do usuário de API.

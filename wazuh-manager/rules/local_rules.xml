@@ -169,6 +169,15 @@
     <description>Quarentena FortiGate: $(ar_status) $(ar_msg)</description>
   </rule>
 
+  <!-- Reincidente: 3ª ocorrência ou mais na janela, bloqueio longo -->
+  <rule id="100582" level="10">
+    <if_sid>100580</if_sid>
+    <field name="ar_status">^add$</field>
+    <field name="ar_msg" type="pcre2">ocorr\S*ncia ([3-9]|[1-9]\d+) em</field>
+    <description>Quarentena FortiGate: IP reincidente com bloqueio longo: $(ar_msg)</description>
+    <group>repeat_offender,</group>
+  </rule>
+
   <!-- ignore: no máximo um alerta a cada 30 min enquanto a falha durar -->
   <rule id="100581" level="12" ignore="1800">
     <if_sid>100580</if_sid>

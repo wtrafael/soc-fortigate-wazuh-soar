@@ -16,7 +16,8 @@ Uma solução de monitoramento de segurança trata dados pessoais o tempo todo, 
 - **Mascaramento antes de sair do ambiente.** O Slack é um serviço externo, com dados armazenados fora do Brasil. Todo texto enviado passa pelo filtro do `custom-slack` (senhas, tokens, JWT, CPF, CNPJ, e-mail) e é truncado. O IP de origem é mantido porque é necessário para a resposta ao incidente.
 - **Descrições de regra sem URL.** As regras não interpolam `$(url)` na descrição, para que a URL completa não vá parar em campos que outras integrações possam repassar sem filtro.
 - **FIM sem diff de arquivos sensíveis.** `nodiff` para `.env`, `config.php`, `wp-config.php`, `.ini`, `.yml`, `.json`. A alteração ainda é detectada, só o conteúdo não é copiado.
-- **Bloqueio temporário.** O IP fica no FortiGate por 5 minutos e é removido automaticamente.
+- **Bloqueio temporário.** O IP fica no FortiGate por 5 minutos e é removido automaticamente. Reincidentes ficam até 24 horas.
+- **Histórico mínimo de reincidência.** O arquivo de ocorrências guarda só IP e horários das últimas 24 horas; registros mais antigos são apagados a cada gravação. O diretório tem permissão restrita ao root.
 - **Menor privilégio.** O usuário de API do FortiGate só altera objetos de endereço e só aceita conexão vinda do manager.
 - **Segredos fora do repositório.** Token da API e URL do webhook ficam em arquivos locais com permissão restrita, listados no `.gitignore`.
 - **Dados de exemplo fictícios.** IPs de laboratório (RFC 1918) e de documentação (RFC 5737); nenhum dado real de pessoa ou organização.

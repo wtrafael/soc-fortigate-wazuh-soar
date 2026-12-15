@@ -3,7 +3,7 @@
 [![CI](https://github.com/wtrafael/soc-fortigate-wazuh-soar/actions/workflows/ci.yml/badge.svg)](https://github.com/wtrafael/soc-fortigate-wazuh-soar/actions/workflows/ci.yml)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE)
 
-Laboratório de defesa para uma aplicação web publicada em DMZ. O FortiGate faz a inspeção SSL e o WAF na entrada, manda os logs para o Wazuh, e o Wazuh correlaciona esses eventos com os logs do Apache e com o FIM do servidor. Quando uma regra de maior severidade dispara, um active response coloca o IP de origem em quarentena no FortiGate pela API REST e tira automaticamente depois de 5 minutos. Os alertas vão para um canal do Slack com dados pessoais e segredos mascarados.
+Laboratório de defesa para uma aplicação web publicada em DMZ. O FortiGate faz a inspeção SSL e o WAF na entrada, manda os logs para o Wazuh, e o Wazuh correlaciona esses eventos com os logs do Apache e com o FIM do servidor. Quando uma regra de maior severidade dispara, um active response coloca o IP de origem em quarentena no FortiGate pela API REST e tira automaticamente depois de um tempo que cresce com a reincidência: 5 minutos, 1 hora, 24 horas. Os alertas vão para um canal do Slack com dados pessoais e segredos mascarados.
 
 Testado com **FortiOS 8.0.2** (VM) e **Wazuh 4.11.2**. Do primeiro bloqueio no WAF até o IP entrar em quarentena, o tempo medido foi de 1 a 2 segundos.
 
@@ -48,6 +48,7 @@ Todas em [`wazuh-manager/rules/local_rules.xml`](wazuh-manager/rules/local_rules
 | 100561 | 15 | padrão de RCE na URL do access.log | T1190, T1059.004 | Slack + quarentena |
 | 100570 | 13 | 6+ respostas 401/403 do mesmo IP em 30s | T1110 | Slack + quarentena |
 | 100580 | 3 | qualquer linha do script de quarentena | - | só registro |
+| 100582 | 10 | IP reincidente (3ª ocorrência em 24h, bloqueio de 24h) | - | Slack |
 | 100581 | 12 | erro do script ou do `--healthcheck` (no máximo 1 alerta a cada 30 min) | - | Slack |
 
 Alguns pontos sobre o desenho:
@@ -61,12 +62,20 @@ Alguns pontos sobre o desenho:
 
 [`fortigate-quarantine.py`](wazuh-manager/active-response/fortigate-quarantine.py) recebe o alerta do `wazuh-execd`:
 
-- **add**: valida o `srcip`, confere a allowlist, faz o handshake `check_keys` com o execd (que evita rodar de novo para um IP já bloqueado), cria o objeto `Wazuh-Block-<ip>` com a data de validade no comentário e o adiciona ao grupo `Wazuh-Quarantine`. Antes de criar, consulta se o objeto e a associação já existem, em vez de presumir pelo código HTTP.
-- **delete**: chamado pelo próprio Wazuh quando o `<timeout>` de 300s expira. Remove o membro do grupo e apaga o objeto.
+- **add**: valida o `srcip`, confere a allowlist, faz o handshake `check_keys` com o execd (que evita rodar de novo para um IP já bloqueado), registra a ocorrência e calcula a duração do bloqueio, cria o objeto `Wazuh-Block-<ip>` com a data de validade no comentário e o adiciona ao grupo `Wazuh-Quarantine`. Antes de criar, consulta se o objeto e a associação já existem, em vez de presumir pelo código HTTP.
+- **delete**: chamado pelo próprio Wazuh quando o `<timeout>` de 300s expira. Se a validade gravada no objeto ainda não passou (reincidente), mantém o bloqueio; senão, remove o membro do grupo e apaga o objeto.
 - **--cleanup**: rodado pelo cron a cada 5 minutos. Remove os bloqueios cuja validade já passou. Cobre o caso em que o manager reinicia durante uma quarentena: o execd perde a fila de timeouts e o `delete` nunca acontece.
 - **--healthcheck**: também pelo cron. Confere se a API responde com certificado válido e token aceito, e se o syslog do FortiGate aponta para o manager. Qualquer falha vira um alerta no Slack (regra 100581). Sem isso, a quarentena pode parar sem que ninguém perceba.
 
-O bloqueio é temporário de propósito. IP de cliente muda, e um falso positivo com bloqueio permanente vira chamado. Se o mesmo IP voltar a atacar, ele volta para a quarentena.
+O bloqueio é temporário de propósito. IP de cliente muda, e um falso positivo com bloqueio permanente vira chamado. Mas quem volta a atacar logo depois de ser liberado fica mais tempo:
+
+| Ocorrência nas últimas 24h | Duração |
+|---|---|
+| 1ª | 5 min |
+| 2ª | 1 h |
+| 3ª em diante | 24 h (e alerta 100582 no Slack) |
+
+Durações e janela ficam em `TIERS` e `OFFENSE_WINDOW` no arquivo de configuração. O histórico (`STATE_FILE`) guarda só IP e horários das ocorrências dentro da janela; o resto é apagado a cada gravação. Bloqueios acima de 5 minutos são removidos pelo `--cleanup`, então podem durar até 5 minutos além do previsto.
 
 ## Alertas no Slack e dados pessoais
 
@@ -173,7 +182,6 @@ Os resultados da validação e os problemas encontrados no caminho estão em [`d
 
 ## Roadmap
 
-- Bloqueio progressivo para reincidentes (5 min, depois 1 h, depois 24 h).
 - Lista CTI alimentada por feed (AbuseIPDB ou MISP), com recompilação agendada.
 - Suporte a IPv6 no script de quarentena (`firewall/address6` e `addrgrp6`).
 - Syslog por TCP com TLS entre FortiGate e Wazuh.

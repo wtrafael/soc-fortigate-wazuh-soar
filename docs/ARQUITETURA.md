@@ -54,9 +54,11 @@ Nos dois casos o WAF inspeciona o conteúdo (a página normal responde 200 e o a
 
 Em vez de criar uma política por IP, existe uma única política de `deny` com origem no grupo `Wazuh-Quarantine`, acima da política WAN → DMZ. O script só mexe em objetos de endereço e na lista de membros do grupo. Isso permite que o usuário de API tenha permissão apenas em `address`, sem acesso a políticas.
 
-### Bloqueio temporário (TTL de 300s)
+### Bloqueio temporário e progressivo
 
-Bloqueio permanente automático gera mais problema do que resolve: IPs dinâmicos, NAT de operadora e falsos positivos acabam bloqueando gente legítima. Com timeout, o Wazuh chama o mesmo script com `delete` e o IP sai sozinho. Reincidência coloca de volta.
+Bloqueio permanente automático gera mais problema do que resolve: IPs dinâmicos, NAT de operadora e falsos positivos acabam bloqueando gente legítima. Com timeout, o Wazuh chama o mesmo script com `delete` e o IP sai sozinho.
+
+Um tempo fixo, porém, trata igual quem errou uma vez e quem volta a atacar a cada 5 minutos. Por isso a duração cresce com a reincidência dentro de 24 horas: 5 min, 1 h, 24 h. O `<timeout>` do Wazuh continua fixo em 300 s (ele não varia por evento); quando o `delete` chega antes da validade gravada no objeto, o script mantém o bloqueio e o `--cleanup` remove depois. O histórico de ocorrências fica num arquivo local com trava (`flock`), porque dois alertas podem chegar ao mesmo tempo.
 
 O timeout fica só na memória do `wazuh-execd`. Se o manager reinicia no meio de uma quarentena, o `delete` nunca acontece. Por isso o script grava a validade no comentário do objeto (`expira=<epoch>`) e um cron roda `--cleanup` a cada 5 minutos para remover o que venceu.
 

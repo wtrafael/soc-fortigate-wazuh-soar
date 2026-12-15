@@ -6,6 +6,7 @@ import importlib.machinery
 import importlib.util
 import ipaddress
 import pathlib
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -89,6 +90,33 @@ class HealthcheckTest(unittest.TestCase):
     def test_disabled(self):
         with self.assertRaises(RuntimeError):
             ar.healthcheck(FakeFgt({"status": "disable", "server": "192.168.20.200"}), "g", "192.168.20.200")
+
+
+class ProgressiveTest(unittest.TestCase):
+    tiers = [300, 3600, 86400]
+
+    def test_ttl(self):
+        self.assertEqual(ar.ttl_for(1, self.tiers), 300)
+        self.assertEqual(ar.ttl_for(2, self.tiers), 3600)
+        self.assertEqual(ar.ttl_for(7, self.tiers), 86400)
+
+    def test_parse_tiers_fallback(self):
+        self.assertEqual(ar.parse_tiers({"TIERS": "", "TTL": "300"}), [300])
+        self.assertEqual(ar.parse_tiers({"TIERS": "300,3600", "TTL": "300"}), [300, 3600])
+
+    def test_window(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = f"{d}/sub/offenses.json"
+            self.assertEqual(ar.record_offense(f, "192.0.2.1", 100, now=1000), 1)
+            self.assertEqual(ar.record_offense(f, "192.0.2.1", 100, now=1050), 2)
+            # a primeira saiu da janela
+            self.assertEqual(ar.record_offense(f, "192.0.2.1", 100, now=1120), 2)
+            # outro IP não interfere
+            self.assertEqual(ar.record_offense(f, "192.0.2.2", 100, now=1120), 1)
+
+    def test_fmt(self):
+        self.assertEqual(ar.fmt_duration(300), "5min")
+        self.assertEqual(ar.fmt_duration(86400), "24h")
 
 
 class ExpiryTest(unittest.TestCase):

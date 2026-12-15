@@ -14,8 +14,10 @@
 # O wazuh-execd não repassa variáveis de ambiente customizadas para os scripts,
 # por isso a configuração fica em arquivo e não em env.
 
+import fcntl
 import ipaddress
 import json
+import os
 import re
 import ssl
 import sys
@@ -47,8 +49,13 @@ def load_conf():
         "VERIFY_TLS": "true",
         "CA_FILE": "",
         "ALLOWLIST": "",
-        # Igual ao <timeout> do ossec.conf; usado pelo --cleanup
+        # Igual ao <timeout> do ossec.conf; duração do primeiro bloqueio
         "TTL": "300",
+        # Bloqueio progressivo: duração por ocorrência dentro da janela
+        # (1ª, 2ª, 3ª em diante). Vazio = sempre TTL.
+        "TIERS": "",
+        "OFFENSE_WINDOW": "86400",
+        "STATE_FILE": "/var/ossec/var/fortigate-quarantine/offenses.json",
         # IP para onde o FortiGate deve mandar o syslog; usado pelo --healthcheck
         "SYSLOG_SERVER": "",
     }
@@ -82,6 +89,50 @@ def is_protected(ip, conf):
         if ip in ipaddress.ip_network(net, strict=False):
             return True
     return False
+
+
+def parse_tiers(conf):
+    raw = conf.get("TIERS") or conf["TTL"]
+    return [int(x) for x in raw.split(",") if x.strip()]
+
+
+def ttl_for(count, tiers):
+    """Duração do bloqueio para a N-ésima ocorrência (a última faixa vale para as seguintes)."""
+    return tiers[min(max(count, 1), len(tiers)) - 1]
+
+
+def fmt_duration(seconds):
+    if seconds % 3600 == 0:
+        return f"{seconds // 3600}h"
+    if seconds % 60 == 0:
+        return f"{seconds // 60}min"
+    return f"{seconds}s"
+
+
+def record_offense(state_file, ip, window, now=None):
+    """Registra uma ocorrência do IP e devolve quantas houve dentro da janela.
+
+    O arquivo guarda só IP e horários das ocorrências recentes; o que sai da
+    janela é apagado a cada gravação (minimização de dados pessoais).
+    """
+    now = int(now if now is not None else time.time())
+    os.makedirs(os.path.dirname(state_file), mode=0o750, exist_ok=True)
+    with open(state_file, "a+", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)  # dois "add" ao mesmo tempo não se sobrescrevem
+        f.seek(0)
+        raw = f.read()
+        try:
+            state = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            state = {}
+        cutoff = now - window
+        state = {k: [t for t in v if t > cutoff] for k, v in state.items()}
+        state = {k: v for k, v in state.items() if v}
+        state.setdefault(str(ip), []).append(now)
+        f.seek(0)
+        f.truncate()
+        json.dump(state, f)
+        return len(state[str(ip)])
 
 
 def expiry_from_comment(comment):
@@ -150,7 +201,7 @@ def ask_execd(srcip):
     return answer.get("command") == "continue"
 
 
-def add(fgt, group, name, ip, ttl):
+def add(fgt, group, name, ip, ttl, note=""):
     quoted = urllib.parse.quote(name, safe="")
     comment = f"Wazuh active response expira={int(time.time()) + ttl}"
     if fgt.exists(f"/api/v2/cmdb/firewall/address/{quoted}"):
@@ -163,10 +214,22 @@ def add(fgt, group, name, ip, ttl):
         })
 
     if fgt.exists(f"/api/v2/cmdb/firewall/addrgrp/{group}/member/{quoted}"):
-        log(f"add {ip}: já estava no grupo {urllib.parse.unquote(group)}, validade renovada")
+        log(f"add {ip}: já estava no grupo {urllib.parse.unquote(group)}, validade renovada{note}")
         return
     fgt.call("POST", f"/api/v2/cmdb/firewall/addrgrp/{group}/member", {"name": name})
-    log(f"add {ip}: adicionado ao grupo {urllib.parse.unquote(group)}")
+    log(f"add {ip}: adicionado ao grupo {urllib.parse.unquote(group)}{note}")
+
+
+def current_expiry(fgt, name):
+    quoted = urllib.parse.quote(name, safe="")
+    try:
+        data = fgt.call("GET", f"/api/v2/cmdb/firewall/address/{quoted}")
+    except FortiGateError as e:
+        if e.status == 404 or e.code == -3:
+            return None
+        raise
+    results = data.get("results") or [{}]
+    return expiry_from_comment(results[0].get("comment"))
 
 
 def remove(fgt, group, name):
@@ -241,8 +304,19 @@ def handle_alert(conf):
     group = urllib.parse.quote(conf["GROUP_NAME"], safe="")
     name = f"{PREFIX}{ip}"
     if command == "add":
-        add(fgt, group, name, ip, int(conf["TTL"]))
+        window = int(conf["OFFENSE_WINDOW"])
+        count = record_offense(conf["STATE_FILE"], ip, window)
+        ttl = ttl_for(count, parse_tiers(conf))
+        note = f" (ocorrência {count} em {fmt_duration(window)}, bloqueio de {fmt_duration(ttl)})"
+        add(fgt, group, name, ip, ttl, note)
     else:
+        # O execd sempre chama o delete após o <timeout>. Para reincidentes o
+        # bloqueio vale mais tempo; nesse caso fica para o --cleanup remover.
+        expiry = current_expiry(fgt, name)
+        if expiry and expiry > time.time() + 30:
+            until = datetime.fromtimestamp(expiry).strftime("%d/%m %H:%M")
+            log(f"delete {ip}: mantido em quarentena até {until} (reincidente)")
+            return
         remove(fgt, group, name)
         log(f"delete {ip}: removido da quarentena (timeout expirado)")
 
