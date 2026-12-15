@@ -1,22 +1,42 @@
 <!--
   Regras locais: FortiGate WAF, Apache (zhost) e FIM.
-  Faixa reservada: 100500-100599.
+  Faixa reservada: 100500-100599. Testado com Wazuh 4.11 e FortiOS 8.0.
 
-  Antes de aplicar, valide com /var/ossec/bin/wazuh-logtest usando uma linha
-  real de log do seu FortiGate. O nome do decoder (fortigate-firewall-v5) e os
-  campos extraídos podem variar conforme a versão do FortiOS e do Wazuh.
+  As regras de FortiGate ficam abaixo das regras padrão do Wazuh (if_group
+  fortigate). Uma regra raiz com decoded_as não seria avaliada, porque a
+  regra padrão 81620 ("URL Blocked by Firewall") casa antes.
+
+  Os nomes de grupo evitam as palavras "fortigate" e "web": o if_group
+  compara por trecho do nome, e um grupo como "web_attack" faria as regras
+  de Apache virarem filhas das regras de WAF.
+
+  Valide sempre com /var/ossec/bin/wazuh-logtest usando um log real.
 -->
-<group name="local,fortigate,waf,">
+<group name="local,fgt_waf,">
 
-  <!-- Evento base: qualquer log WAF do FortiGate -->
+  <!-- Evento base: bloqueio do WAF na requisição (ida) -->
   <rule id="100510" level="10">
-    <decoded_as>fortigate-firewall-v5</decoded_as>
+    <if_group>fortigate</if_group>
     <field name="subtype">^waf$</field>
+    <field name="direction">^request$</field>
     <description>FortiGate WAF: requisição bloqueada ($(msg)) de $(srcip)</description>
     <mitre>
       <id>T1190</id>
     </mitre>
     <group>attack,</group>
+  </rule>
+
+  <!--
+    Bloqueio na resposta (ex.: "Information Disclosure" por banner de versão
+    do servidor). Indica problema de configuração do servidor, não ataque do
+    cliente, então não entra na correlação nem gera quarentena.
+  -->
+  <rule id="100512" level="5">
+    <if_group>fortigate</if_group>
+    <field name="subtype">^waf$</field>
+    <field name="direction">^response$</field>
+    <description>FortiGate WAF: resposta do servidor bloqueada ($(msg)), revisar hardening do servidor</description>
+    <group>server_hardening,</group>
   </rule>
 
   <!-- SQLi / XSS -->
@@ -27,7 +47,7 @@
     <mitre>
       <id>T1190</id>
     </mitre>
-    <group>web_attack,active_response,</group>
+    <group>sqli_xss,active_response,</group>
   </rule>
 
   <!-- Command injection / RCE -->
@@ -88,7 +108,7 @@
 
 </group>
 
-<group name="local,syscheck,web,">
+<group name="local,apache_fim,">
 
   <!-- FIM: arquivo executável novo no docroot (554 = arquivo adicionado) -->
   <rule id="100560" level="14">
@@ -98,7 +118,7 @@
     <mitre>
       <id>T1505.003</id>
     </mitre>
-    <group>webshell,post_exploitation,</group>
+    <group>shell_upload,post_exploitation,</group>
   </rule>
 
   <!--
