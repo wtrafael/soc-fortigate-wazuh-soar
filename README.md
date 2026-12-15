@@ -26,7 +26,7 @@ flowchart LR
 | zhost (Ubuntu + Apache) | 192.168.20.100, sem saída para a internet | aplicação alvo, agente Wazuh |
 | Wazuh Manager | 192.168.20.200 (DMZ) + uma interface na rede de gestão | regras, lista CTI, active response, integração Slack |
 
-A API do FortiGate é acessada pela rede de gestão, não pela DMZ. Assim a interface da DMZ não precisa aceitar HTTPS administrativo.
+A API do FortiGate é acessada pela rede de gestão, não pela DMZ. Assim a interface da DMZ não precisa aceitar HTTPS administrativo. Na rede de gestão, FortiGate e manager usam **IP fixo**: com DHCP, uma troca de endereço derruba a quarentena sem gerar alerta.
 
 ## Regras
 
@@ -153,6 +153,7 @@ Os resultados da validação e os problemas encontrados no caminho estão em [`d
 - O bloqueio é reativo: a primeira requisição do atacante chega ao WAF e gera o log que dispara a regra. A lista CTI só antecipa o bloqueio para IPs já conhecidos.
 - O script trata só IPv4. IPv6 exigiria `firewall/address6` e `addrgrp6`.
 - Assinaturas de WAF não pegam tudo: `?cmd=id` passou pelo WAF no laboratório e só foi detectado no log do Apache (100561). Por isso as duas camadas.
+- Se a API do FortiGate ficar inacessível, a quarentena para e o erro só aparece no `active-responses.log`. Monitore esse log e o acesso à API.
 - Syslog em UDP não é cifrado. Em produção, prefira TCP com TLS ou um coletor intermediário.
 - A lista CTI é estática. Em produção, alimente a partir de um feed e recompile periodicamente.
 

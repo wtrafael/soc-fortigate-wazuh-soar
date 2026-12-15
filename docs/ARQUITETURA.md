@@ -149,10 +149,13 @@ A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou 
 
 **Integração com o Slack filtrando por grupo.** O bloco `<integration>` estava com `<group>waf</group>`. Depois da mudança de nome dos grupos, nenhum alerta saía, e o FIM e o Apache nunca teriam saído. Trocado por `<level>9</level>`.
 
+**IP de gestão trocado pelo DHCP.** A interface de gestão do FortiGate e a do manager estavam em DHCP. Depois de reiniciar as VMs, o FortiGate recebeu outro IP e a quarentena parou: o `active-responses.log` registrou `No route to host`, mas nenhum alerta saiu, e os ataques seguintes só seriam bloqueados pelo WAF, sem quarentena. Os dois agora têm IP fixo, fora da faixa distribuída pelo DHCP da rede (para evitar conflito), e o `trusthost` do usuário de API aponta para o IP fixo do manager.
+
 **Relógio do FortiGate.** A VM estava com fuso do Pacífico e, depois de suspensa, com a data do dia anterior. Os logs chegavam ao Wazuh com horário inconsistente. Fuso e NTP agora fazem parte da configuração.
 
 ## O que mudaria em produção
 
+- Monitoramento da integração: um check (Zabbix, por exemplo) no HTTPS de gestão do FortiGate a partir do manager, e um alerta quando aparecer `erro` no `active-responses.log`. Quando a API cai, a quarentena para sem avisar.
 - Syslog por TCP/TLS em vez de UDP.
 - Lista CTI alimentada por feed (MISP, AbuseIPDB, etc.) com recompilação agendada.
 - Suporte a IPv6 no script.
