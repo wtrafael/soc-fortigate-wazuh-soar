@@ -93,6 +93,7 @@ Executada em 15/12/2026 com `tests/run-scenarios.sh`, a partir do Kali, cada cen
 | Web shell | zhost | 100560 | alerta no Slack em menos de 5s |
 | Mascaramento | .101 | 100515 | Slack mostrou `password=[REDACTED]&token=[REDACTED]&cpf=[REDACTED]` |
 | Remoção automática | todos | - | `delete` dos 6 IPs após 300s; acesso voltou (200) |
+| Scanner (User-Agent do `curl`) | .106 | 100516 → 100520 | 5 respostas 403, correlação no 5º evento, IP em quarentena |
 
 Trecho do `active-responses.log` da execução (horário UTC):
 
@@ -141,7 +142,11 @@ A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou 
 
 **Quarentena criada mas sem efeito.** A política de bloqueio tinha ID 2 e estava abaixo da política que libera o tráfego. O FortiGate avalia na ordem da lista; resolvido com `move 2 before 1`.
 
-**Regra de frequência precisa de N+1 eventos.** A 100570 (`frequency="5"`) só disparou no 6º evento. Na rajada de SQLi, a 100520 nem chegou a disparar porque o IP já estava em quarentena pela 100515 depois do primeiro evento. A correlação ficou documentada como útil para eventos que não bloqueiam sozinhos.
+**Regra de frequência precisa de N+1 eventos.** A 100570 (`frequency="5"`) só disparou no 6º evento, e a 100520 (`frequency="4"`) no 5º. Na rajada de SQLi, a 100520 nem chegou a disparar porque o IP já estava em quarentena pela 100515 depois do primeiro evento. A correlação é útil sobretudo para eventos que não bloqueiam sozinhos, como scanner.
+
+**Correlação que nunca disparava.** No teste de scanner chegaram 9 alertas 100516 do mesmo IP em 8 segundos, e a 100520 não disparou. Ela usava `if_matched_sid 100510`, mas nenhum evento termina na 100510: todos descem para uma regra filha (100515, 100516 ou 100517). Na força bruta isso não aparecia porque a 100569 não tem filhas. Solução: um grupo comum (`waf_req`) na 100510 e nas filhas, e a 100520 contando com `if_matched_group`.
+
+**Syslog apontando para IP que mudou.** Depois de fixar o IP de gestão do manager, o FortiGate continuou bloqueando e registrando localmente, mas nenhum alerta chegava ao Wazuh: o syslog estava configurado para o IP antigo, que vinha do DHCP. O syslog passou a ir para o IP da DMZ (fixo), e o `<allowed-ips>` do manager foi restringido ao FortiGate. Antes estava em `192.168.0.0/16`, o que permitiria a qualquer máquina dessas redes injetar eventos e provocar quarentena de um IP qualquer.
 
 **Bloqueios que nunca saíram.** O manager foi desligado com dois IPs em quarentena; ao ligar, eles continuavam bloqueados. Daí o `--cleanup` com validade gravada no objeto.
 

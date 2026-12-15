@@ -23,7 +23,7 @@
     <mitre>
       <id>T1190</id>
     </mitre>
-    <group>attack,</group>
+    <group>attack,waf_req,</group>
   </rule>
 
   <!--
@@ -47,7 +47,7 @@
     <mitre>
       <id>T1190</id>
     </mitre>
-    <group>sqli_xss,active_response,</group>
+    <group>sqli_xss,waf_req,active_response,</group>
   </rule>
 
   <!-- Command injection / RCE -->
@@ -59,7 +59,7 @@
       <id>T1190</id>
       <id>T1059.004</id>
     </mitre>
-    <group>rce,active_response,</group>
+    <group>rce,waf_req,active_response,</group>
   </rule>
 
   <!-- Scanner / Bad Robot: só alerta, alimenta a correlação -->
@@ -70,12 +70,12 @@
     <mitre>
       <id>T1595.002</id>
     </mitre>
-    <group>recon,</group>
+    <group>recon,waf_req,</group>
   </rule>
 
   <!-- Mesmo IP gerando 4+ bloqueios WAF em 60s -->
   <rule id="100520" level="14" frequency="4" timeframe="60">
-    <if_matched_sid>100510</if_matched_sid>
+    <if_matched_group>waf_req</if_matched_group>
     <same_source_ip />
     <description>FortiGate WAF: ataque recorrente de $(srcip) (4+ eventos em 60s)</description>
     <mitre>

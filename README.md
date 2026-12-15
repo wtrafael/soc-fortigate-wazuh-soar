@@ -49,7 +49,7 @@ Alguns pontos sobre o desenho:
 
 - As regras de FortiGate ficam **abaixo** das regras padrão do Wazuh (`if_group fortigate`). Uma regra raiz com `decoded_as` nunca é avaliada, porque a regra padrão 81620 casa antes.
 - A 100512 existe porque o WAF também bloqueia respostas que expõem versão do servidor. Isso é problema de configuração do servidor, não ataque do cliente, e não pode colocar o visitante em quarentena.
-- A 100520 é útil sobretudo para eventos que não bloqueiam sozinhos, como scanner. Em SQLi e injeção de comando o IP já cai na quarentena no primeiro evento.
+- A 100520 é útil sobretudo para eventos que não bloqueiam sozinhos, como scanner. Em SQLi e injeção de comando o IP já cai na quarentena no primeiro evento. Ela conta eventos pelo grupo `waf_req` (`if_matched_group`), porque os eventos terminam nas regras filhas e não na 100510.
 - A 100560 não bloqueia nada porque o evento de FIM não tem IP de origem; nesse caso a resposta é investigar o host.
 
 ## Como funciona a quarentena
@@ -153,6 +153,7 @@ Os resultados da validação e os problemas encontrados no caminho estão em [`d
 - O bloqueio é reativo: a primeira requisição do atacante chega ao WAF e gera o log que dispara a regra. A lista CTI só antecipa o bloqueio para IPs já conhecidos.
 - O script trata só IPv4. IPv6 exigiria `firewall/address6` e `addrgrp6`.
 - Assinaturas de WAF não pegam tudo: `?cmd=id` passou pelo WAF no laboratório e só foi detectado no log do Apache (100561). Por isso as duas camadas.
+- O syslog só é aceito do IP do FortiGate (`<allowed-ips>`). Uma faixa larga ali permitiria que qualquer máquina injetasse eventos e provocasse quarentena.
 - Se a API do FortiGate ficar inacessível, a quarentena para e o erro só aparece no `active-responses.log`. Monitore esse log e o acesso à API.
 - Syslog em UDP não é cifrado. Em produção, prefira TCP com TLS ou um coletor intermediário.
 - A lista CTI é estática. Em produção, alimente a partir de um feed e recompile periodicamente.
