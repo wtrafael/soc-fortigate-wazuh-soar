@@ -2,14 +2,20 @@
 # Active response: coloca o IP de origem do alerta no grupo de quarentena do
 # FortiGate (comando "add") e remove quando o timeout do Wazuh expira ("delete").
 #
+# Também roda sozinho com --cleanup (via cron) para remover bloqueios vencidos.
+# Isso cobre o caso em que o manager reinicia durante uma quarentena: o
+# wazuh-execd perde a fila de timeouts e o "delete" nunca é chamado.
+#
 # Configuração em /var/ossec/etc/fortigate-quarantine.conf (root:wazuh, 640).
 # O wazuh-execd não repassa variáveis de ambiente customizadas para os scripts,
 # por isso a configuração fica em arquivo e não em env.
 
 import ipaddress
 import json
+import re
 import ssl
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -18,6 +24,8 @@ from datetime import datetime
 CONF_FILE = "/var/ossec/etc/fortigate-quarantine.conf"
 LOG_FILE = "/var/ossec/logs/active-responses.log"
 AR_NAME = "fortigate-quarantine"
+PREFIX = "Wazuh-Block-"
+EXPIRY_RE = re.compile(r"expira=(\d+)")
 
 
 def log(msg):
@@ -35,6 +43,8 @@ def load_conf():
         "VERIFY_TLS": "true",
         "CA_FILE": "",
         "ALLOWLIST": "",
+        # Igual ao <timeout> do ossec.conf; usado pelo --cleanup
+        "TTL": "300",
     }
     with open(CONF_FILE, encoding="utf-8") as f:
         for line in f:
@@ -68,6 +78,20 @@ def is_protected(ip, conf):
     return False
 
 
+def expiry_from_comment(comment):
+    m = EXPIRY_RE.search(comment or "")
+    return int(m.group(1)) if m else None
+
+
+class FortiGateError(Exception):
+    """Erro da API com o código do FortiOS (ex.: -3 não encontrado, -5 duplicado)."""
+
+    def __init__(self, status, code, detail):
+        super().__init__(f"HTTP {status}, erro FortiOS {code}: {detail}")
+        self.status = status
+        self.code = code
+
+
 class FortiGate:
     def __init__(self, conf):
         self.base = conf["FGT_URL"].rstrip("/")
@@ -75,15 +99,34 @@ class FortiGate:
         self.vdom = conf["FGT_VDOM"]
         self.ctx = tls_context(conf)
 
-    def call(self, method, path, payload=None):
-        url = f"{self.base}{path}?vdom={urllib.parse.quote(self.vdom)}"
+    def call(self, method, path, payload=None, query=""):
+        url = f"{self.base}{path}?vdom={urllib.parse.quote(self.vdom)}{query}"
         data = json.dumps(payload).encode() if payload is not None else None
         req = urllib.request.Request(url, data=data, method=method, headers={
             "Authorization": f"Bearer {self.token}",
             "Content-Type": "application/json",
         })
-        with urllib.request.urlopen(req, context=self.ctx, timeout=10) as resp:
-            return resp.status
+        try:
+            with urllib.request.urlopen(req, context=self.ctx, timeout=10) as resp:
+                body = resp.read().decode() or "{}"
+                return json.loads(body)
+        except urllib.error.HTTPError as e:
+            # O FortiOS devolve o motivo real no corpo (campo "error" e "cli_error")
+            try:
+                body = json.loads(e.read().decode() or "{}")
+            except ValueError:
+                body = {}
+            detail = "; ".join(body.get("cli_error", [])) or e.reason
+            raise FortiGateError(e.code, body.get("error"), detail) from None
+
+    def exists(self, path):
+        try:
+            self.call("GET", path)
+            return True
+        except FortiGateError as e:
+            if e.status == 404 or e.code == -3:
+                return False
+            raise
 
 
 def ask_execd(srcip):
@@ -101,40 +144,54 @@ def ask_execd(srcip):
     return answer.get("command") == "continue"
 
 
-def add(fgt, group, name, ip):
-    try:
+def add(fgt, group, name, ip, ttl):
+    quoted = urllib.parse.quote(name, safe="")
+    comment = f"Wazuh active response expira={int(time.time()) + ttl}"
+    if fgt.exists(f"/api/v2/cmdb/firewall/address/{quoted}"):
+        fgt.call("PUT", f"/api/v2/cmdb/firewall/address/{quoted}", {"comment": comment})
+    else:
         fgt.call("POST", "/api/v2/cmdb/firewall/address", {
             "name": name,
             "subnet": f"{ip} 255.255.255.255",
-            "comment": "Wazuh active response",
+            "comment": comment,
         })
-    except urllib.error.HTTPError as e:
-        # FortiOS responde 500 (erro -5) quando o objeto já existe
-        if e.code != 500:
-            raise
-    try:
-        fgt.call("POST", f"/api/v2/cmdb/firewall/addrgrp/{group}/member", {"name": name})
-        log(f"add {ip}: adicionado ao grupo {group}")
-    except urllib.error.HTTPError as e:
-        if e.code in (424, 500):
-            log(f"add {ip}: já estava no grupo {group}")
-        else:
-            raise
+
+    if fgt.exists(f"/api/v2/cmdb/firewall/addrgrp/{group}/member/{quoted}"):
+        log(f"add {ip}: já estava no grupo {urllib.parse.unquote(group)}, validade renovada")
+        return
+    fgt.call("POST", f"/api/v2/cmdb/firewall/addrgrp/{group}/member", {"name": name})
+    log(f"add {ip}: adicionado ao grupo {urllib.parse.unquote(group)}")
 
 
-def delete(fgt, group, name, ip):
+def remove(fgt, group, name):
     quoted = urllib.parse.quote(name, safe="")
     for path in (f"/api/v2/cmdb/firewall/addrgrp/{group}/member/{quoted}",
                  f"/api/v2/cmdb/firewall/address/{quoted}"):
         try:
             fgt.call("DELETE", path)
-        except urllib.error.HTTPError as e:
-            if e.code != 404:
-                log(f"delete {ip}: falha em {path}: HTTP {e.code}")
-    log(f"delete {ip}: removido da quarentena (timeout expirado)")
+        except FortiGateError as e:
+            if e.status != 404 and e.code != -3:
+                raise
 
 
-def main():
+def cleanup(fgt, group):
+    """Remove objetos Wazuh-Block-* cujo comentário indica validade vencida."""
+    data = fgt.call("GET", "/api/v2/cmdb/firewall/address",
+                    query="&filter=" + urllib.parse.quote(f"name=@{PREFIX}"))
+    now = int(time.time())
+    removed = 0
+    for obj in data.get("results", []):
+        name = obj.get("name", "")
+        expiry = expiry_from_comment(obj.get("comment"))
+        if not name.startswith(PREFIX) or expiry is None or expiry > now:
+            continue
+        remove(fgt, group, name)
+        removed += 1
+        log(f"cleanup: {name[len(PREFIX):]} removido (venceu há {now - expiry}s)")
+    return removed
+
+
+def handle_alert(conf):
     data = json.loads(sys.stdin.readline())
     command = data.get("command")
     alert = data.get("parameters", {}).get("alert", {})
@@ -151,8 +208,6 @@ def main():
     if ip.version != 4:
         log(f"regra {rule_id}: {ip} é IPv6, fora do escopo deste script")
         return
-
-    conf = load_conf()
     if is_protected(ip, conf):
         log(f"regra {rule_id}: {ip} está na allowlist, nenhuma ação")
         return
@@ -163,11 +218,20 @@ def main():
 
     fgt = FortiGate(conf)
     group = urllib.parse.quote(conf["GROUP_NAME"], safe="")
-    name = f"Wazuh-Block-{ip}"
+    name = f"{PREFIX}{ip}"
     if command == "add":
-        add(fgt, group, name, ip)
+        add(fgt, group, name, ip, int(conf["TTL"]))
     else:
-        delete(fgt, group, name, ip)
+        remove(fgt, group, name)
+        log(f"delete {ip}: removido da quarentena (timeout expirado)")
+
+
+def main():
+    conf = load_conf()
+    if "--cleanup" in sys.argv[1:]:
+        cleanup(FortiGate(conf), urllib.parse.quote(conf["GROUP_NAME"], safe=""))
+    else:
+        handle_alert(conf)
 
 
 if __name__ == "__main__":

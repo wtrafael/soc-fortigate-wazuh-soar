@@ -68,5 +68,14 @@ class AllowlistTest(unittest.TestCase):
         self.assertFalse(ar.is_protected(ipaddress.ip_address("192.168.10.100"), self.conf))
 
 
+class ExpiryTest(unittest.TestCase):
+    def test_parse(self):
+        self.assertEqual(ar.expiry_from_comment("Wazuh active response expira=1797343532"), 1797343532)
+
+    def test_missing(self):
+        self.assertIsNone(ar.expiry_from_comment("criado manualmente"))
+        self.assertIsNone(ar.expiry_from_comment(None))
+
+
 if __name__ == "__main__":
     unittest.main()

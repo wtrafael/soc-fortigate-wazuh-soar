@@ -3,7 +3,8 @@
 #   chmod 640 /var/ossec/etc/fortigate-quarantine.conf
 # Nunca versione o arquivo real (está no .gitignore).
 
-# Endereço de gestão do FortiGate (HTTPS)
+# Endereço de gestão do FortiGate (HTTPS). Prefira uma interface de gestão
+# separada da DMZ, com IP fixo: se o IP mudar, a quarentena para sem aviso.
 FGT_URL=https://192.0.2.1
 
 # Token gerado com: execute api-user generate-key wazuh-soar
@@ -18,4 +19,8 @@ CA_FILE=/var/ossec/etc/fortigate-ca.pem
 
 # Redes/IPs que nunca podem ser bloqueados, separados por vírgula.
 # Inclua no mínimo: gateway, Wazuh Manager e a rede de gestão.
-ALLOWLIST=192.168.20.1/32,192.168.20.200/32
+ALLOWLIST=192.168.20.1/32,192.168.20.200/32,192.0.2.0/24
+
+# Duração do bloqueio em segundos. Mantenha igual ao <timeout> do ossec.conf.
+# Usado pelo --cleanup para remover bloqueios que o execd perdeu ao reiniciar.
+TTL=300
