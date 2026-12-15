@@ -83,6 +83,12 @@ O FortiGate manda o log com o conteúdo das requisições (URLs, parâmetros) e,
 
 O FortiGate valida o certificado do rsyslog contra uma CA importada; o rsyslog não exige certificado do FortiGate, mas só aceita conexões dele e do próprio manager. O `--healthcheck` com `SYSLOG_TLS=true` alerta se alguém voltar o FortiGate para UDP.
 
+### Reputação do IP no alerta
+
+Um alerta de SQLi vindo de um IP com centenas de denúncias no AbuseIPDB provavelmente é um scanner automatizado; o mesmo alerta vindo de um IP sem histórico merece mais atenção. Por isso a integração com o Slack consulta o AbuseIPDB e acrescenta a reputação ao alerta.
+
+Três cuidados: só IPs públicos são consultados (IP interno não sai do ambiente); há cache de 24 h, porque o plano gratuito limita as consultas diárias e o mesmo atacante costuma gerar vários alertas; e qualquer falha (timeout, cota esgotada) resulta num alerta sem o campo, nunca num alerta perdido. A chave fica num arquivo próprio em vez do `<api_key>` do `ossec.conf`, porque o Wazuh repassa o `<api_key>` como argumento de linha de comando.
+
 ### Allowlist e validação do IP
 
 Antes de chamar a API, o script:

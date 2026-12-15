@@ -21,6 +21,7 @@ Uma solução de monitoramento de segurança trata dados pessoais o tempo todo, 
 - **Histórico mínimo de reincidência.** O arquivo de ocorrências guarda só IP e horários das últimas 24 horas; registros mais antigos são apagados a cada gravação. O diretório tem permissão restrita ao root.
 - **Menor privilégio.** O usuário de API do FortiGate só altera objetos de endereço e só aceita conexão vinda do manager.
 - **Segredos fora do repositório.** Token da API e URL do webhook ficam em arquivos locais com permissão restrita, listados no `.gitignore`.
+- **Consulta de reputação (AbuseIPDB).** O IP público de origem de um alerta é enviado ao AbuseIPDB, serviço sediado fora do Brasil, para obter a reputação. Isso é transferência internacional (art. 33) de um dado pessoal, limitada ao necessário: só o IP, só de alertas acima do nível de notificação, nunca de IPs internos, e no máximo uma vez a cada 24 h por IP. Sem o arquivo de chave, nada é enviado.
 - **Listas públicas de ameaças.** O `--update-cti` baixa listas públicas de redes e IPs maliciosos. Um IP desses pode ser o de uma pessoa com o equipamento comprometido; a lista serve só para decidir bloqueios temporários, é substituída a cada atualização e mantém a referência da fonte em cada entrada.
 - **Dados de exemplo fictícios.** IPs de laboratório (RFC 1918) e de documentação (RFC 5737); nenhum dado real de pessoa ou organização.
 

@@ -114,7 +114,9 @@ FortiGate WAF: SQLi/XSS (SQL Injection (Extended)) de 192.168.10.101
 URL  https://192.168.20.100/login.php?user=admin&password=[REDACTED]&token=[REDACTED]&cpf=[REDACTED]&id=1'%20OR%20'1'='1
 ```
 
-O payload do ataque continua visível para o analista; só os dados sensíveis somem. Mais detalhes em [`docs/LGPD.md`](docs/LGPD.md).
+O payload do ataque continua visível para o analista; só os dados sensíveis somem.
+
+Para IPs públicos, o alerta também traz a reputação no [AbuseIPDB](https://www.abuseipdb.com/) (score de abuso, número de denúncias, país e provedor), o que ajuda a separar um scanner conhecido de um ataque direcionado. IPs privados nunca são consultados, cada IP é consultado no máximo uma vez a cada 24 h (cache), e se a consulta falhar o alerta sai do mesmo jeito, sem esse campo. A chave fica em `/var/ossec/etc/abuseipdb.key`; sem o arquivo, a consulta simplesmente não acontece. Mais detalhes em [`docs/LGPD.md`](docs/LGPD.md).
 
 ## Instalação
 
@@ -200,6 +202,11 @@ sudo /var/ossec/active-response/bin/fortigate-quarantine.py --update-cti
 
 # integração Slack
 sudo install -o root -g wazuh -m 750 wazuh-manager/integrations/custom-slack /var/ossec/integrations/
+
+# reputação no AbuseIPDB (opcional): chave em arquivo e diretório do cache
+sudo install -o root -g wazuh -m 640 /dev/null /var/ossec/etc/abuseipdb.key
+sudo nano /var/ossec/etc/abuseipdb.key        # cole só a chave, sem aspas
+sudo install -d -o wazuh -g wazuh -m 750 /var/ossec/var/abuseipdb
 ```
 
 Inclua o bloco de [`wazuh-manager/ossec.conf`](wazuh-manager/ossec.conf) no `/var/ossec/etc/ossec.conf` com a URL real do webhook. Depois:
@@ -238,7 +245,7 @@ Os resultados da validação e os problemas encontrados no caminho estão em [`d
 ## Limitações conhecidas
 
 - O bloqueio é reativo: a primeira requisição do atacante chega ao WAF e gera o log que dispara a regra. A lista CTI só antecipa o bloqueio para IPs já conhecidos.
-- O script trata só IPv4. IPv6 exigiria `firewall/address6` e `addrgrp6`.
+- Só IPv4. IPv6 está fora do escopo do projeto: o laboratório não usa IPv6, e o script ignora (e registra) alertas com origem IPv6.
 - Assinaturas de WAF não pegam tudo: `?cmd=id` passou pelo WAF no laboratório e só foi detectado no log do Apache (100561). Por isso as duas camadas.
 - O rsyslog só aceita conexões do FortiGate e do próprio manager (`$AllowedSender`). Uma origem aberta ali permitiria que qualquer máquina injetasse eventos e provocasse quarentena.
 - O `--healthcheck` roda no próprio manager. Se o manager inteiro cair, ninguém avisa; isso precisa de um monitoramento externo (Zabbix, por exemplo).
@@ -247,8 +254,7 @@ Os resultados da validação e os problemas encontrados no caminho estão em [`d
 
 ## Roadmap
 
-- Integração com MISP ou AbuseIPDB para enriquecer a lista CTI com fontes que exigem chave de API.
-- Suporte a IPv6 no script de quarentena (`firewall/address6` e `addrgrp6`).
+- Integração com MISP para compartilhar e receber indicadores.
 - Monitoramento externo do manager, para cobrir o caso em que o próprio `--healthcheck` para.
 - Política de retenção de logs alinhada ao [`docs/LGPD.md`](docs/LGPD.md).
 

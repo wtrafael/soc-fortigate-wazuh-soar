@@ -4,17 +4,35 @@
 #
 # Todo texto que sai para o Slack passa por sanitize(), inclusive a descrição
 # da regra, porque várias regras interpolam $(url) na descrição.
+#
+# Reputação do IP (opcional): se existir ABUSEIPDB_KEY_FILE, o alerta ganha um
+# campo com o score do AbuseIPDB. Só IPs públicos são consultados, com cache de
+# 24 h. Falha na consulta nunca impede o envio do alerta.
 
+import fcntl
+import ipaddress
 import json
+import os
 import re
 import ssl
 import sys
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime
 
 LOG_FILE = "/var/ossec/logs/integrations.log"
 CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 MAX_FIELD = 300
+
+# A chave fica em arquivo (root:wazuh 640) e não no <api_key> do ossec.conf:
+# o Wazuh passa o <api_key> como argumento, visível para qualquer usuário no
+# "ps" enquanto o script roda.
+ABUSEIPDB_KEY_FILE = "/var/ossec/etc/abuseipdb.key"
+ABUSEIPDB_CACHE = "/var/ossec/var/abuseipdb/cache.json"
+ABUSEIPDB_TTL = 86400
+ABUSEIPDB_URL = "https://api.abuseipdb.com/api/v2/check"
 
 SENSITIVE_KEYS = (
     r"password|passwd|pwd|pass|senha|token|access_token|refresh_token|api_?key|"
@@ -58,7 +76,87 @@ def log(msg):
         f.write(f"{ts} custom-slack: {msg}\n")
 
 
-def build_payload(alert):
+def read_key(path=ABUSEIPDB_KEY_FILE):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
+def is_public(ip):
+    try:
+        return ipaddress.ip_address(str(ip)).is_global
+    except ValueError:
+        return False
+
+
+def _cache(update=None, ip=None, path=ABUSEIPDB_CACHE, now=None):
+    """Lê o cache (e opcionalmente grava uma entrada), descartando o que venceu."""
+    now = int(now if now is not None else time.time())
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a+", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        try:
+            data = json.loads(f.read() or "{}")
+        except ValueError:
+            data = {}
+        data = {k: v for k, v in data.items() if now - v.get("at", 0) < ABUSEIPDB_TTL}
+        if update is not None:
+            data[ip] = {"at": now, "rep": update}
+            f.seek(0)
+            f.truncate()
+            json.dump(data, f)
+        return data
+
+
+def format_reputation(d):
+    score = d.get("abuseConfidenceScore")
+    parts = [f"score {score}/100" if score is not None else "score -",
+             f"{d.get('totalReports', 0)} denúncias"]
+    if d.get("countryCode"):
+        parts.append(d["countryCode"])
+    if d.get("isp"):
+        parts.append(d["isp"])
+    if d.get("isTor"):
+        parts.append("Tor")
+    return " · ".join(parts)
+
+
+def abuseipdb_reputation(ip, key, cache_path=ABUSEIPDB_CACHE, fetch=None):
+    """Texto de reputação para o alerta, ou None se não houver o que mostrar."""
+    if not key or not is_public(ip):
+        return None
+    try:
+        cached = _cache(path=cache_path).get(str(ip))
+        if cached:
+            return cached["rep"]
+    except OSError:
+        pass
+    try:
+        if fetch is None:
+            query = urllib.parse.urlencode({"ipAddress": str(ip), "maxAgeInDays": 90})
+            req = urllib.request.Request(f"{ABUSEIPDB_URL}?{query}",
+                                         headers={"Key": key, "Accept": "application/json"})
+            ctx = ssl.create_default_context(cafile=CA_BUNDLE)
+            with urllib.request.urlopen(req, context=ctx, timeout=5) as resp:
+                data = json.load(resp).get("data", {})
+        else:
+            data = fetch(ip)
+    except urllib.error.HTTPError as e:
+        return "limite diário de consultas atingido" if e.code == 429 else f"indisponível (HTTP {e.code})"
+    except Exception:
+        return "indisponível"
+    rep = format_reputation(data)
+    try:
+        _cache(update=rep, ip=str(ip), path=cache_path)
+    except OSError:
+        pass
+    return rep
+
+
+def build_payload(alert, reputation=None):
     rule = alert.get("rule", {})
     data = alert.get("data", {})
     level = int(rule.get("level", 0))
@@ -71,6 +169,8 @@ def build_payload(alert):
         ("MITRE ATT&CK", mitre, True),
         ("Ação", data.get("action", "-"), True),
     ]
+    if reputation:
+        fields.append(("Reputação (AbuseIPDB)", reputation, False))
     if data.get("msg"):
         fields.append(("Assinatura", data.get("msg"), False))
     if data.get("url"):
@@ -95,9 +195,12 @@ def main():
     with open(alert_file, encoding="utf-8") as f:
         alert = json.load(f)
 
+    srcip = alert.get("data", {}).get("srcip")
+    reputation = abuseipdb_reputation(srcip, read_key()) if srcip else None
+
     req = urllib.request.Request(
         hook_url,
-        data=json.dumps(build_payload(alert)).encode(),
+        data=json.dumps(build_payload(alert, reputation)).encode(),
         headers={"Content-Type": "application/json"},
     )
     ctx = ssl.create_default_context(cafile=CA_BUNDLE)

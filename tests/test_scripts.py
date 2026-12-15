@@ -58,6 +58,47 @@ class SanitizeTest(unittest.TestCase):
         self.assertNotIn("password=abc", payload["attachments"][0]["text"])
 
 
+class AbuseIpdbTest(unittest.TestCase):
+    sample = {"abuseConfidenceScore": 100, "totalReports": 845, "countryCode": "NL", "isp": "Exemplo Hosting"}
+
+    def test_private_not_queried(self):
+        called = []
+        rep = slack.abuseipdb_reputation("192.168.10.100", "k", fetch=lambda ip: called.append(ip))
+        self.assertIsNone(rep)
+        self.assertEqual(called, [])
+
+    def test_without_key(self):
+        self.assertIsNone(slack.abuseipdb_reputation("8.8.8.8", None, fetch=lambda ip: self.sample))
+
+    def test_cache(self):
+        calls = []
+
+        def fetch(ip):
+            calls.append(ip)
+            return self.sample
+
+        with tempfile.TemporaryDirectory() as d:
+            cache = f"{d}/cache.json"
+            first = slack.abuseipdb_reputation("8.8.8.8", "k", cache_path=cache, fetch=fetch)
+            second = slack.abuseipdb_reputation("8.8.8.8", "k", cache_path=cache, fetch=fetch)
+        self.assertEqual(first, second)
+        self.assertIn("score 100/100", first)
+        self.assertEqual(len(calls), 1)
+
+    def test_failure_does_not_block(self):
+        def fetch(ip):
+            raise TimeoutError()
+
+        with tempfile.TemporaryDirectory() as d:
+            rep = slack.abuseipdb_reputation("8.8.8.8", "k", cache_path=f"{d}/c.json", fetch=fetch)
+        self.assertEqual(rep, "indisponível")
+
+    def test_field_in_payload(self):
+        alert = {"rule": {"id": "100515", "level": 12, "description": "x"}, "data": {"srcip": "8.8.8.8"}}
+        fields = slack.build_payload(alert, "score 100/100")["attachments"][0]["fields"]
+        self.assertIn("Reputação (AbuseIPDB)", [f["title"] for f in fields])
+
+
 class AllowlistTest(unittest.TestCase):
     conf = {"ALLOWLIST": "192.168.20.0/24, 10.0.0.1/32"}
 
