@@ -180,14 +180,23 @@ end
 # execute api-user generate-key wazuh-soar
 
 # ---------------------------------------------------------------------------
-# 6. Envio de logs para o Wazuh Manager
+# 6. Envio de logs para o Wazuh Manager, com TLS
+#    O Wazuh não recebe syslog com TLS; quem recebe é o rsyslog no manager
+#    (wazuh-manager/rsyslog/10-fortigate-tls.conf), na porta 6514.
+#    Antes, importe a CA que assinou o certificado do rsyslog em
+#    System > Certificates > Create/Import > CA Certificate. O FortiGate valida
+#    o certificado do servidor com ela; sem isso a conexão é recusada.
+#    "enc-algorithm high" só é aceito com "mode reliable" (TCP).
 #    Formato padrão (key=value), que é o que o decoder fortigate-firewall-v5
 #    do Wazuh entende.
 # ---------------------------------------------------------------------------
 config log syslogd setting
     set status enable
     set server "192.168.20.200"
-    set port 514
+    set mode reliable
+    set port 6514
+    set enc-algorithm high
+    set ssl-min-proto-version TLSv1-2
     set facility local7
     set format default
 end
@@ -196,3 +205,9 @@ config log syslogd filter
     set severity information
     set forward-traffic enable
 end
+
+# Para voltar ao UDP sem criptografia (só em laboratório):
+#   config log syslogd setting
+#       set mode udp
+#       set port 514
+#   end

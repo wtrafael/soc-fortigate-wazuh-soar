@@ -15,7 +15,7 @@ Testado com **FortiOS 8.0.2** (VM) e **Wazuh 4.11.2**. Do primeiro bloqueio no W
 flowchart LR
     A[Kali<br/>192.168.10.0/24] -->|HTTPS| F[FortiGate<br/>WAF + inspeção SSL]
     F -->|tráfego liberado| W[zhost - Apache<br/>192.168.20.100]
-    F -->|syslog UDP 514| M[Wazuh Manager<br/>192.168.20.200]
+    F -->|syslog TLS 6514, via rsyslog| M[Wazuh Manager<br/>192.168.20.200]
     W -->|agente: FIM + logs Apache| M
     L[(lista CTI)] -.-> M
     M -->|API REST pela rede de gestão| F
@@ -65,7 +65,7 @@ Alguns pontos sobre o desenho:
 - **add**: valida o `srcip`, confere a allowlist, faz o handshake `check_keys` com o execd (que evita rodar de novo para um IP já bloqueado), registra a ocorrência e calcula a duração do bloqueio, cria o objeto `Wazuh-Block-<ip>` com a data de validade no comentário e o adiciona ao grupo `Wazuh-Quarantine`. Antes de criar, consulta se o objeto e a associação já existem, em vez de presumir pelo código HTTP.
 - **delete**: chamado pelo próprio Wazuh quando o `<timeout>` de 300s expira. Se a validade gravada no objeto ainda não passou (reincidente), mantém o bloqueio; senão, remove o membro do grupo e apaga o objeto.
 - **--cleanup**: rodado pelo cron a cada 5 minutos. Remove os bloqueios cuja validade já passou. Cobre o caso em que o manager reinicia durante uma quarentena: o execd perde a fila de timeouts e o `delete` nunca acontece.
-- **--healthcheck**: também pelo cron. Confere se a API responde com certificado válido e token aceito, e se o syslog do FortiGate aponta para o manager. Qualquer falha vira um alerta no Slack (regra 100581). Sem isso, a quarentena pode parar sem que ninguém perceba.
+- **--healthcheck**: também pelo cron. Confere se a API responde com certificado válido e token aceito, se o syslog do FortiGate aponta para o manager e, com `SYSLOG_TLS=true`, se está com TLS. Qualquer falha vira um alerta no Slack (regra 100581). Sem isso, a quarentena pode parar sem que ninguém perceba.
 
 O bloqueio é temporário de propósito. IP de cliente muda, e um falso positivo com bloqueio permanente vira chamado. Mas quem volta a atacar logo depois de ser liberado fica mais tempo:
 
@@ -127,7 +127,7 @@ Os comandos estão em [`fortigate/cli-configuration.txt`](fortigate/cli-configur
 3. Perfil WAF próprio, clonado do `default`.
 4. Grupo `Wazuh-Quarantine` e política de `deny` **acima** da política que libera o tráfego.
 5. Usuário de API com perfil restrito a objetos de endereço e `trusthost` só com o IP do manager.
-6. Syslog em formato padrão (key=value) para o Wazuh.
+6. CA do servidor de syslog importada e syslog com TLS (`mode reliable`, `enc-algorithm high`, porta 6514), em formato padrão (key=value).
 
 ### Servidor web (zhost)
 
@@ -141,6 +141,39 @@ sudo a2enconf security && sudo systemctl reload apache2
 Mescle [`wazuh-agent/ossec.conf`](wazuh-agent/ossec.conf) com a configuração do agente e reinicie com `sudo systemctl restart wazuh-agent`.
 
 ### Wazuh Manager
+
+**Syslog com TLS.** O Wazuh não recebe syslog com TLS; o rsyslog recebe na porta 6514 e grava num arquivo que o Wazuh lê. Os arquivos estão em [`wazuh-manager/rsyslog/`](wazuh-manager/rsyslog/).
+
+```bash
+sudo apt-get install -y rsyslog rsyslog-gnutls
+
+# CA do laboratório e certificado do servidor de syslog (SAN com o IP do manager na DMZ)
+sudo install -d -m 750 -o root -g syslog /etc/rsyslog-tls
+cd /tmp && umask 077
+openssl req -x509 -newkey rsa:3072 -nodes -days 1825 -sha256 -keyout ca.key -out ca.crt -subj "/CN=Lab Syslog CA" \
+  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
+openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj "/CN=wazuh-syslog"
+printf 'subjectAltName=IP:192.168.20.200\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' > server.ext
+openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 825 -sha256 -extfile server.ext -out server.crt
+sudo install -o root -g syslog -m 644 ca.crt server.crt /etc/rsyslog-tls/
+sudo install -o root -g syslog -m 640 server.key /etc/rsyslog-tls/
+sudo install -o root -g root -m 600 ca.key /root/syslog-ca.key   # guardada para renovar o certificado
+cp ca.crt ~/syslog-ca.crt                                         # vai para o FortiGate
+rm -f ca.key server.key server.csr server.ext ca.srl ca.crt server.crt; umask 022; cd -
+
+# rsyslog, AppArmor e rotação
+sudo install -d -o syslog -g adm -m 750 /var/log/fortigate
+sudo install -m 644 wazuh-manager/rsyslog/10-fortigate-tls.conf /etc/rsyslog.d/
+sudo install -m 644 wazuh-manager/rsyslog/apparmor-local-rsyslogd /etc/apparmor.d/local/usr.sbin.rsyslogd
+sudo install -m 644 wazuh-manager/rsyslog/fortigate.logrotate /etc/logrotate.d/fortigate
+sudo apparmor_parser -r /etc/apparmor.d/usr.sbin.rsyslogd
+sudo rsyslogd -N1 && sudo systemctl restart rsyslog
+sudo touch /var/log/fortigate/fortigate.log && sudo chown syslog:adm /var/log/fortigate/fortigate.log
+```
+
+O arquivo precisa existir antes de o Wazuh reiniciar: se não existir, o logcollector registra erro e só volta a tentar depois.
+
+**Regras, active response e integração:**
 
 ```bash
 # regras e lista CTI
@@ -184,6 +217,12 @@ python3 -m unittest discover -s tests -v
 python3 tests/check_xml.py
 ```
 
+Para testar o caminho do syslog com TLS sem o FortiGate, no manager:
+
+```bash
+python3 tests/send-tls-syslog.py --ca ~/syslog-ca.crt --srcip 192.0.2.50
+```
+
 O CI (GitHub Actions) roda esses dois a cada push e faz uma varredura de segredos com o [gitleaks](https://github.com/gitleaks/gitleaks) no histórico inteiro. As únicas exceções, em [`.gitleaks.toml`](.gitleaks.toml), são os valores falsos usados nos testes.
 
 Regras: use o `wazuh-logtest` com uma linha real de log (capture com `tcpdump -A -n -i any udp port 514`).
@@ -201,16 +240,15 @@ Os resultados da validação e os problemas encontrados no caminho estão em [`d
 - O bloqueio é reativo: a primeira requisição do atacante chega ao WAF e gera o log que dispara a regra. A lista CTI só antecipa o bloqueio para IPs já conhecidos.
 - O script trata só IPv4. IPv6 exigiria `firewall/address6` e `addrgrp6`.
 - Assinaturas de WAF não pegam tudo: `?cmd=id` passou pelo WAF no laboratório e só foi detectado no log do Apache (100561). Por isso as duas camadas.
-- O syslog só é aceito do IP do FortiGate (`<allowed-ips>`). Uma faixa larga ali permitiria que qualquer máquina injetasse eventos e provocasse quarentena.
+- O rsyslog só aceita conexões do FortiGate e do próprio manager (`$AllowedSender`). Uma origem aberta ali permitiria que qualquer máquina injetasse eventos e provocasse quarentena.
 - O `--healthcheck` roda no próprio manager. Se o manager inteiro cair, ninguém avisa; isso precisa de um monitoramento externo (Zabbix, por exemplo).
-- Syslog em UDP não é cifrado. Em produção, prefira TCP com TLS ou um coletor intermediário.
+- O envio com TLS a partir do FortiGate não foi testado no laboratório: a VM usa licença de avaliação, que só permite criptografia fraca e recusou a importação da CA. O restante do caminho (TLS até o rsyslog, arquivo, Wazuh, regra e quarentena) foi validado com [`tests/send-tls-syslog.py`](tests/send-tls-syslog.py), que simula o FortiGate. Nessa VM o lab segue com syslog UDP e `SYSLOG_TLS=false`.
 - O reinício diário do Wazuh para recarregar a lista CTI interrompe a análise por alguns segundos e descarta os timeouts pendentes do active response (o `--cleanup` cobre esse caso).
 
 ## Roadmap
 
 - Integração com MISP ou AbuseIPDB para enriquecer a lista CTI com fontes que exigem chave de API.
 - Suporte a IPv6 no script de quarentena (`firewall/address6` e `addrgrp6`).
-- Syslog por TCP com TLS entre FortiGate e Wazuh.
 - Monitoramento externo do manager, para cobrir o caso em que o próprio `--healthcheck` para.
 - Política de retenção de logs alinhada ao [`docs/LGPD.md`](docs/LGPD.md).
 
@@ -221,6 +259,7 @@ fortigate/            comandos CLI do FortiGate
 wazuh-manager/
   rules/              regras locais
   decoders/           decoder do log do script de quarentena
+  rsyslog/            recepção do syslog com TLS, AppArmor e rotação
   lists/              entradas manuais da lista CTI (cti-local)
   active-response/    script de quarentena + config de exemplo
   integrations/       integração Slack

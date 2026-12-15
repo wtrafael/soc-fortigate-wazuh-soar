@@ -38,6 +38,9 @@ STATE_FILE=/var/ossec/var/fortigate-quarantine/offenses.json
 # O --healthcheck alerta se a configuração do FortiGate for diferente.
 # Requer leitura de configuração de log no perfil do usuário de API.
 SYSLOG_SERVER=192.168.20.200
+# true: o --healthcheck também alerta se o syslog estiver sem TLS.
+# Use false em FortiGate VM com licença de avaliação (só criptografia fraca).
+SYSLOG_TLS=true
 
 # Feed de CTI (--update-cti, uma vez por dia pelo cron).
 # Fontes disponíveis: spamhaus_drop, feodo, et_compromised.

@@ -87,6 +87,14 @@ class HealthcheckTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             ar.healthcheck(FakeFgt({"status": "enable", "server": "192.0.2.9"}), "g", "192.168.20.200")
 
+    def test_tls_required(self):
+        plain = {"status": "enable", "server": "192.168.20.200", "mode": "udp", "enc-algorithm": "disable"}
+        tls = {"status": "enable", "server": "192.168.20.200", "mode": "reliable", "enc-algorithm": "high"}
+        ar.healthcheck(FakeFgt(plain), "g", "192.168.20.200")  # sem exigir TLS, passa
+        ar.healthcheck(FakeFgt(tls), "g", "192.168.20.200", require_tls=True)
+        with self.assertRaises(RuntimeError):
+            ar.healthcheck(FakeFgt(plain), "g", "192.168.20.200", require_tls=True)
+
     def test_disabled(self):
         with self.assertRaises(RuntimeError):
             ar.healthcheck(FakeFgt({"status": "disable", "server": "192.168.20.200"}), "g", "192.168.20.200")

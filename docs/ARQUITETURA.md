@@ -77,6 +77,12 @@ Duas peças cobrem isso:
 
 O que isso não cobre é o manager inteiro fora do ar; para isso é preciso um monitoramento externo.
 
+### Syslog com TLS por meio do rsyslog
+
+O FortiGate manda o log com o conteúdo das requisições (URLs, parâmetros) e, em UDP, isso passa em texto claro pela rede. O Wazuh não aceita syslog com TLS, então o rsyslog fica no meio: recebe com TLS na porta 6514, grava a mensagem sem o cabeçalho de prioridade (`%rawmsg-after-pri%`, o formato que o decoder `fortigate-firewall-v5` espera) num arquivo, e o Wazuh lê esse arquivo.
+
+O FortiGate valida o certificado do rsyslog contra uma CA importada; o rsyslog não exige certificado do FortiGate, mas só aceita conexões dele e do próprio manager. O `--healthcheck` com `SYSLOG_TLS=true` alerta se alguém voltar o FortiGate para UDP.
+
 ### Allowlist e validação do IP
 
 Antes de chamar a API, o script:
@@ -121,6 +127,7 @@ Executada em 15/12/2026 com `tests/run-scenarios.sh`, a partir do Kali, cada cen
 | Remoção automática | todos | - | `delete` dos 6 IPs após 300s; acesso voltou (200) |
 | Scanner (User-Agent do `curl`) | .106 | 100516 → 100520 | 5 respostas 403, correlação no 5º evento, IP em quarentena |
 | Bloqueio progressivo | .98 (manual) | - | 1ª ocorrência removida no `delete`; 2ª mantida por 1 h; 3ª renovada para 24 h com alerta 100582 |
+| Syslog com TLS | envio simulado (TLS 1.2) | 100515 | linha gravada pelo rsyslog sem o cabeçalho; alerta com `location` = `/var/log/fortigate/fortigate.log`; IP em quarentena. Envio pelo próprio FortiGate não testado (licença de avaliação) |
 | Feed de CTI | IP real da Emerging Threats | 100550 | lista gerada com 14.992 entradas; log de tráfego com esse IP classificado como 100550 no `wazuh-logtest` |
 
 Trecho do `active-responses.log` da execução (horário UTC):
@@ -191,12 +198,17 @@ A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou 
 
 **CTI sem conseguir baixar as listas.** Com `curl` as três fontes respondiam 200, mas o script falhava com `CERTIFICATE_VERIFY_FAILED`. O script roda com o Python embutido do Wazuh, que não usa o repositório de certificados do sistema. O download passou a apontar explicitamente para `/etc/ssl/certs/ca-certificates.crt`, como a integração do Slack já fazia. Como nenhuma fonte respondeu, a lista anterior foi mantida e os erros viraram alerta: o comportamento de falha funcionou antes do caminho feliz.
 
+**Syslog com TLS na VM de avaliação.** Quatro coisas no caminho:
+- a licença de avaliação do FortiGate só permite criptografia fraca; a importação da CA foi recusada (`-155` na interface, `Input is not a valid CA certificate` no CLI). O lado do FortiGate ficou sem teste e o laboratório continua em UDP;
+- o rsyslog, mesmo rodando como root na validação, não lia os certificados: o perfil AppArmor do Ubuntu não inclui `/etc/rsyslog-tls`. Resolvido com um ajuste em `/etc/apparmor.d/local/`;
+- o Wazuh foi reiniciado antes de o rsyslog criar o arquivo, e o logcollector registrou `Could not open file`. O arquivo agora é criado na instalação;
+- o `openssl s_client` em pipe encerrava a conexão antes de mandar a linha, de forma intermitente; o teste passou a usar um envio próprio em Python (`tests/send-tls-syslog.py`).
+
 **Relógio do FortiGate.** A VM estava com fuso do Pacífico e, depois de suspensa, com a data do dia anterior. Os logs chegavam ao Wazuh com horário inconsistente. Fuso e NTP agora fazem parte da configuração.
 
 ## O que mudaria em produção
 
 - Monitoramento externo do manager (Zabbix, por exemplo), já que o `--healthcheck` roda nele mesmo.
-- Syslog por TCP/TLS em vez de UDP.
 - Lista CTI alimentada por feed (MISP, AbuseIPDB, etc.) com recompilação agendada.
 - Suporte a IPv6 no script.
 - Escalonamento de TTL para reincidentes (5 min, depois 1 h, depois 24 h).

@@ -1,0 +1,13 @@
+# Instalação: /etc/logrotate.d/fortigate
+# Os eventos já ficam no Wazuh; o arquivo bruto só precisa existir até ser lido.
+/var/log/fortigate/fortigate.log {
+    daily
+    rotate 7
+    compress
+    delaycompress
+    missingok
+    notifempty
+    postrotate
+        /usr/lib/rsyslog/rsyslog-rotate
+    endscript
+}

@@ -68,6 +68,8 @@ def load_conf():
         "CTI_RESTART": "true",
         # IP para onde o FortiGate deve mandar o syslog; usado pelo --healthcheck
         "SYSLOG_SERVER": "",
+        # true = o --healthcheck exige syslog com TLS (mode reliable + enc-algorithm high)
+        "SYSLOG_TLS": "false",
     }
     with open(CONF_FILE, encoding="utf-8") as f:
         for line in f:
@@ -270,8 +272,9 @@ def cleanup(fgt, group):
     return removed
 
 
-def healthcheck(fgt, group, expected_syslog):
-    """Falha (exceção) se a API não responder ou se o syslog não apontar para o manager."""
+def healthcheck(fgt, group, expected_syslog, require_tls=False):
+    """Falha (exceção) se a API não responder, se o syslog não apontar para o
+    manager ou, com require_tls, se o syslog estiver sem criptografia."""
     fgt.call("GET", f"/api/v2/cmdb/firewall/addrgrp/{group}")
     if not expected_syslog:
         return
@@ -283,6 +286,10 @@ def healthcheck(fgt, group, expected_syslog):
     if status != "enable" or server != expected_syslog:
         raise RuntimeError(
             f"syslog do FortiGate em {server or '-'} (status {status or '-'}), esperado {expected_syslog}")
+    if require_tls:
+        mode, enc = res.get("mode"), res.get("enc-algorithm")
+        if mode != "reliable" or enc not in ("high", "high-medium"):
+            raise RuntimeError(f"syslog do FortiGate sem TLS (mode {mode or '-'}, enc-algorithm {enc or '-'})")
 
 
 # ---------------------------------------------------------------------------
@@ -511,7 +518,7 @@ def main():
         update_cti(conf)
     if "--healthcheck" in args:
         try:
-            healthcheck(fgt, group, conf["SYSLOG_SERVER"])
+            healthcheck(fgt, group, conf["SYSLOG_SERVER"], conf["SYSLOG_TLS"].lower() == "true")
         except Exception as exc:
             log(f"erro: healthcheck: {type(exc).__name__}: {exc}")
 

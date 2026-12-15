@@ -1,0 +1,11 @@
+# Ajuste local do perfil AppArmor do rsyslog (Ubuntu).
+# Instalação: /etc/apparmor.d/local/usr.sbin.rsyslogd
+# Depois: apparmor_parser -r /etc/apparmor.d/usr.sbin.rsyslogd
+# Sem isto o rsyslog não lê os certificados, mesmo com as permissões certas.
+
+# certificados do syslog com TLS do FortiGate
+/etc/rsyslog-tls/ r,
+/etc/rsyslog-tls/** r,
+# arquivo lido pelo Wazuh
+/var/log/fortigate/ r,
+/var/log/fortigate/** rw,

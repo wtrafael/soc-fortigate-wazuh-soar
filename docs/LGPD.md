@@ -13,6 +13,7 @@ Uma solução de monitoramento de segurança trata dados pessoais o tempo todo, 
 
 ## Medidas adotadas
 
+- **Log cifrado em trânsito.** O syslog do FortiGate, que carrega URLs e parâmetros das requisições, vai com TLS até o rsyslog no manager. O arquivo bruto fica 7 dias (rotação diária) e o acesso é restrito ao root, ao usuário do rsyslog e ao grupo `adm`.
 - **Mascaramento antes de sair do ambiente.** O Slack é um serviço externo, com dados armazenados fora do Brasil. Todo texto enviado passa pelo filtro do `custom-slack` (senhas, tokens, JWT, CPF, CNPJ, e-mail) e é truncado. O IP de origem é mantido porque é necessário para a resposta ao incidente.
 - **Descrições de regra sem URL.** As regras não interpolam `$(url)` na descrição, para que a URL completa não vá parar em campos que outras integrações possam repassar sem filtro.
 - **FIM sem diff de arquivos sensíveis.** `nodiff` para `.env`, `config.php`, `wp-config.php`, `.ini`, `.yml`, `.json`. A alteração ainda é detectada, só o conteúdo não é copiado.
