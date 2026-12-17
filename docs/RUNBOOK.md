@@ -190,7 +190,9 @@ Chegam no mesmo canal do Slack, com o prefixo `Zabbix` e a severidade. Os do Waz
 | Active checks are not available | O agente do host parou de falar com o Zabbix: host desligado, agente parado ou rede. |
 | Espaço em disco (template do Linux) | Ver a seção "Disco cheio". Na VM do MISP, confira com `vgs` se sobrou espaço livre no LVM **(caso real)**. |
 
-Um alarme que não chega ao Slack aparece com ícone vermelho na coluna *Actions* do problema; o motivo está em *Reports → Action log* **(caso real)**.
+Um alarme que não chega ao Slack aparece com ícone vermelho na coluna *Actions* do problema; o motivo está em *Reports → Action log* **(caso real)**. Se chega o alarme e não chega o "resolvido", falta uma linha em *Recovery operations* na ação **(caso real)**.
+
+O *Action log* mostra o campo *Send to* de cada envio. Por isso a URL do webhook fica no tipo de mídia e não ali; não compartilhe prints dessa tela sem conferir **(caso real)**.
 
 ## Manutenção periódica
 

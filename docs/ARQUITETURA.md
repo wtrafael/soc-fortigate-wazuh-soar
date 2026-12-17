@@ -116,7 +116,7 @@ O heartbeat responde "está de pé?"; faltava "está piorando?". O disco do mana
 - **Zabbix e não Prometheus:** um servidor só com interface, alarmes e histórico, numa VM já existente; o Prometheus pediria exporters, Grafana e Alertmanager.
 - **Arquivo intermediário em vez de grupo `wazuh`:** o agente do Zabbix lê um JSON só com números, gerado por um script root. Dar ao usuário `zabbix` o grupo `wazuh` seria simples, mas abriria o token do FortiGate e as chaves do MISP e do AbuseIPDB a mais um processo.
 - **Agentes ativos:** nenhuma porta nova nos hosts monitorados.
-- **Webhook de entrada no Slack:** o mesmo mecanismo do Wazuh, sem token de bot, com a URL fora do repositório e validada pelo script do tipo de mídia.
+- **Webhook de entrada no Slack:** o mesmo mecanismo do Wazuh, sem token de bot, com a URL fora do repositório, guardada no tipo de mídia (visível só para Super admin) e validada pelo script.
 
 ### Allowlist e validação do IP
 
@@ -298,6 +298,10 @@ A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou 
 **`apt` reiniciando o indexer.** Ao instalar o agente do Zabbix no manager, o `needrestart` do Ubuntu reiniciou o `wazuh-indexer` sem perguntar, e o heartbeat registrou `serviço wazuh-indexer: activating`. O alerta era verdadeiro; a causa, a instalação. O `needrestart` passou a só listar os serviços, nas duas VMs.
 
 **Alarme do Zabbix sem chegar ao Slack.** O botão de teste do tipo de mídia funcionou, mas o alarme real falhou com `URL do webhook inválida no campo Send to`. O teste usa a URL digitada no formulário; o envio real usa a mídia do usuário, onde a URL tinha sido colada com erro. A validação no script do tipo de mídia apontou a causa na hora, em vez de um HTTP 404 genérico do Slack.
+
+**URL do webhook exposta no Action log.** Na primeira configuração, a URL do webhook foi colocada no campo *Send to* da mídia do usuário, como na documentação da maioria dos webhooks do Zabbix. O *Action log* mostra esse campo em texto claro, como destinatário, para quem tem acesso aos relatórios; um print dele acabou compartilhado fora do Zabbix. A URL foi trocada no Slack, e o tipo de mídia passou a guardá-la no parâmetro `url`, visível só para Super admin; o *Send to* recebe um rótulo.
+
+**Aviso de resolução não enviado.** O alarme chegava ao Slack, mas o "resolvido" não. A ação não tinha nada em *Recovery operations*: o botão *Add* dessa seção é separado do das operações normais e fica fácil de esquecer.
 
 **Relógio do FortiGate.** A VM estava com fuso do Pacífico e, depois de suspensa, com a data do dia anterior. Os logs chegavam ao Wazuh com horário inconsistente. Fuso e NTP agora fazem parte da configuração.
 

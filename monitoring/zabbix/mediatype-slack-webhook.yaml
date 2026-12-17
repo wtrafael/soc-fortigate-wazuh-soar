@@ -9,15 +9,16 @@ zabbix_export:
         - name: subject
           value: '{ALERT.SUBJECT}'
         - name: url
-          value: '{ALERT.SENDTO}'
+          value: 'COLE_AQUI_A_URL_DO_WEBHOOK'
       timeout: 10s
       script: |
         // Envia o alerta para um webhook de entrada do Slack.
-        // A URL do webhook fica no campo "Send to" da mídia do usuário,
-        // fora do repositório; ela é um segredo.
+        // A URL do webhook é um segredo: fica no parâmetro "url" deste tipo
+        // de mídia, visível só para Super admin. Não use o campo "Send to"
+        // da mídia do usuário: ele aparece em texto claro no Action log.
         var p = JSON.parse(value);
         if (!/^https:\/\/hooks\.slack\.com\//.test(p.url)) {
-            throw 'URL do webhook inválida no campo Send to';
+            throw 'URL do webhook inválida no parâmetro url do tipo de mídia';
         }
         var req = new HttpRequest();
         req.addHeader('Content-Type: application/json');

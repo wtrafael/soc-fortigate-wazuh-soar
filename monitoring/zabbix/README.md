@@ -16,7 +16,7 @@ O heartbeat avisa quando algo já quebrou. O Zabbix guarda a série histórica, 
 - **Agentes só ativos.** Os agentes conectam no servidor (porta 10051); nenhuma porta nova precisa ser aberta nos hosts monitorados.
 - **Métricas do Wazuh por arquivo intermediário.** Os arquivos de estado do Wazuh (`wazuh-analysisd.state`, `wazuh-remoted.state`) só são legíveis pelo grupo `wazuh`. Pôr o usuário `zabbix` nesse grupo daria a ele leitura do token do FortiGate e das chaves do MISP e do AbuseIPDB. Em vez disso, o `wazuh-metrics.sh` roda como root e grava só números em `/var/lib/wazuh-metrics/metrics.json`, que o agente lê.
 - **Contadores viram taxa.** Os arquivos de estado acumulam desde a subida do daemon; o template calcula eventos por segundo. Depois de um reinício, a primeira diferença negativa é descartada.
-- **Alertas no mesmo canal do Slack**, por webhook de entrada (e não pela mídia nativa, que pede token de bot). A URL fica só no cadastro do usuário no Zabbix.
+- **Alertas no mesmo canal do Slack**, por webhook de entrada (e não pela mídia nativa, que pede token de bot). A URL fica no parâmetro `url` do tipo de mídia, que só o Super admin vê. O campo *Send to* da mídia do usuário recebe só um rótulo, porque ele aparece em texto claro no *Action log*.
 
 ## Instalação
 
@@ -55,10 +55,10 @@ Na VM do próprio servidor, o agente usa `ServerActive=127.0.0.1` e `Server=127.
 
 **Na interface:**
 
-1. Importe o template e o tipo de mídia.
+1. Importe o template e o tipo de mídia. No tipo de mídia, troque o valor do parâmetro `url` pela URL do webhook.
 2. Crie os hosts com o mesmo nome do `Hostname` dos agentes: `wazuh-manager` com *Linux by Zabbix agent active* e *Wazuh manager by Zabbix agent active*; os outros só com o template do Linux. Desabilite o host padrão *Zabbix server*.
-3. No usuário que recebe os alertas: mídia *Slack (webhook de entrada)*, com a URL do webhook em *Send to* e severidade a partir de *Warning*.
-4. Ação de trigger com severidade ≥ *Warning*, enviando para esse usuário, com aviso de resolução.
+3. No usuário que recebe os alertas: mídia *Slack (webhook de entrada)*, com um rótulo em *Send to* (por exemplo, `canal-soc`; **nunca a URL**) e severidade a partir de *Warning*.
+4. Ação de trigger com severidade ≥ *Warning*, enviando para esse usuário, e uma linha em *Recovery operations* (*Notify all involved*), sem a qual o aviso de resolução não é enviado.
 
 Antes de instalar pacotes em VMs com serviços críticos, configure o `needrestart` para só listar o que precisa reiniciar:
 
