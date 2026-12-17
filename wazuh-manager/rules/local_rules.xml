@@ -179,10 +179,19 @@
   </rule>
 
   <!-- ignore: no máximo um alerta a cada 30 min enquanto a falha durar -->
+  <!-- IP bloqueado que já era indicador no MISP: o avistamento foi registrado -->
+  <rule id="100583" level="7">
+    <if_sid>100580</if_sid>
+    <field name="ar_status">^misp$</field>
+    <field name="ar_msg" type="pcre2">^avistamento de </field>
+    <description>Quarentena FortiGate: IP já era indicador no MISP, avistamento registrado: $(ar_msg)</description>
+    <group>misp,</group>
+  </rule>
+
   <rule id="100581" level="12" ignore="1800">
     <if_sid>100580</if_sid>
     <field name="ar_status">^erro$</field>
-    <description>Automação do SOC com falha (quarentena, healthcheck, CTI, retenção ou heartbeat): $(ar_msg)</description>
+    <description>Automação do SOC com falha (quarentena, healthcheck, CTI, MISP, retenção ou heartbeat): $(ar_msg)</description>
     <group>integration_failure,</group>
   </rule>
 

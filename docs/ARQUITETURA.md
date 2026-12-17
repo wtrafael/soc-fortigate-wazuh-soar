@@ -97,6 +97,18 @@ O Wazuh guarda alertas e logs indefinidamente. A retenção ficou dividida por o
 
 O script recusa prazo abaixo de 7 dias ou valor inválido e, nesses casos, não apaga nada e gera alerta. Um erro de digitação no arquivo de configuração não pode apagar o histórico de um incidente em andamento.
 
+### MISP como fonte e destino de indicadores
+
+As listas públicas da CTI são boas, mas fixas: o que entra nelas não depende de quem usa. Um MISP próprio deixa a equipe somar listas, eventos de comunidades e indicadores criados à mão, e o Wazuh consome tudo pela mesma consulta. No caminho inverso, o avistamento registra no MISP que aquele indicador foi visto atacando este ambiente, informação que ajuda a decidir o que priorizar e que pode ser compartilhada com outras organizações.
+
+Algumas escolhas:
+
+- **Leitura pela API, não pela exportação pronta.** O MISP gera listas de bloqueio prontas, mas a consulta pela API permite aplicar os mesmos filtros das outras fontes (IP privado, IPv6, allowlist) e a mesma janela de tempo, e falha de forma explícita.
+- **Janela de 30 dias pelo `timestamp` do atributo,** não pela data de publicação do evento: os eventos criados por feed de lista não são publicados, e o filtro por publicação devolvia zero.
+- **Avistamento só para IP que já está no MISP.** Criar um evento novo a cada quarentena publicaria IPs de terceiros a partir de detecções automáticas, muitas vezes de vida curta; isso fica para uma decisão manual do analista.
+- **O MISP nunca bloqueia a quarentena.** O bloqueio no FortiGate acontece antes da chamada ao MISP, e o avistamento tem timeout curto.
+- **Menor privilégio.** Usuário `User` numa organização própria, chave restrita ao IP do manager e com expiração.
+
 ### Allowlist e validação do IP
 
 Antes de chamar a API, o script:
@@ -119,7 +131,7 @@ A chamada à API do FortiGate valida o certificado (`VERIFY_TLS=true`, com `CA_F
 
 A lista em `etc/lists/cti-malicious-ips` é compilada pelo Wazuh na inicialização e consultada com `address_match_key`. Esse tipo de consulta só entende prefixos em fronteira de octeto (`10.` = /8, `10.1.` = /16, `10.1.2.` = /24, IP completo = /32), não CIDR arbitrário. Por isso o `--update-cti` expande cada rede para a fronteira menor seguinte: uma /20 vira 16 entradas /24. Arredondar para /16 seria mais simples, mas bloquearia endereços que nenhuma fonte apontou.
 
-A lista é gerada a partir de três fontes públicas (Spamhaus DROP, abuse.ch Feodo Tracker e Emerging Threats), mais um arquivo de entradas manuais (`cti-local`). No repositório só vai o arquivo manual, com um IP do laboratório e endereços de documentação (RFC 5737), para não publicar IPs reais de terceiros como maliciosos.
+A lista é gerada a partir de três fontes públicas (Spamhaus DROP, abuse.ch Feodo Tracker e Emerging Threats), opcionalmente de uma instância MISP, mais um arquivo de entradas manuais (`cti-local`). No repositório só vai o arquivo manual, com um IP do laboratório e endereços de documentação (RFC 5737), para não publicar IPs reais de terceiros como maliciosos.
 
 Como o Wazuh só recarrega o CDB ao iniciar, o script reinicia o manager quando a lista muda, depois de validar com `wazuh-analysisd -t`. A atualização roda uma vez por dia, de madrugada.
 
@@ -145,6 +157,9 @@ Executada em 15/12/2026 com `tests/run-scenarios.sh`, a partir do Kali, cada cen
 | Retenção | manager e indexer | 100581 | script sem nada a remover dentro do prazo; prazo inválido recusado com alerta; políticas ISM aplicadas a 6 índices de alertas e 6 de monitoramento/estatísticas sem falhas |
 | Heartbeat externo | manager | 100581 | aviso de sucesso a cada 5 min; com o rsyslog parado, aviso de falha (`serviço rsyslog: inactive`), check em "down" e notificação no Slack; de volta a "up" ao religar |
 | Feed de CTI | IP real da Emerging Threats | 100550 | lista gerada com 14.992 entradas; log de tráfego com esse IP classificado como 100550 no `wazuh-logtest` |
+| MISP como fonte da CTI | MISP 3.0 com Feodo Tracker e blocklist.de | 100550 | 25.458 IPv4 públicos lidos em 3 páginas; lista com 39.414 entradas (24.420 do MISP após filtros e deduplicação) |
+| Avistamento no MISP | .124 (indicador de teste) e .125 | 100583 | `.124` em quarentena e avistamento registrado no indicador, com alerta 100583; `.125`, fora do MISP, em quarentena e só uma linha de log |
+| MISP recusando escrita | chave *read only* | 100581 | quarentena feita normalmente; falha do avistamento registrada como erro |
 
 ### Capturas
 
@@ -248,12 +263,20 @@ A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou 
 
 **API do indexer recusando `localhost`.** As chamadas para criar as políticas de retenção voltavam vazias: com `curl -s`, o erro de TLS ficava escondido. Com `-sS` apareceu `no alternative certificate subject name matches target hostname 'localhost'`: o certificado do indexer é emitido para o endereço do `network.host` (`127.0.0.1`). Os comandos passaram a usar esse endereço, sem desligar a verificação.
 
+**MISP: nginx reiniciando em loop.** Depois do `docker compose up`, o `misp-nginx` ficava em `Restarting`. O log dizia que a chave TLS existia, mas não era legível pelo UID 101, usuário do nginx dentro do container. A chave tinha sido gerada com permissão só para o dono. Resolvido dando o grupo 101 à chave, com permissão 640, sem abrir leitura para outros.
+
+**MISP: feeds habilitados e nenhum indicador.** Feodo e blocklist.de estavam com *Enabled* e *Caching* ligados, mas a API devolvia zero IPs. O *caching* só guarda o feed para mostrar correlações; quem cria os eventos é o *fetch*, que precisou ser rodado (e agendado no cron). Depois do fetch: 2 eventos, 7 e 25.990 atributos.
+
+**MISP: consulta vazia em formato texto.** Com os eventos criados, a consulta com `returnFormat: text` continuava vazia, enquanto a mesma consulta em JSON devolvia milhares de IPs. A integração usa JSON paginado, o que também permite validar cada valor antes de usar.
+
+**MISP: avistamento recusado.** Toda escrita voltava `You do not have permission to use this functionality`, embora a leitura funcionasse. A chave da integração tinha sido criada com *read only*, que anula qualquer permissão da role. O teste também confirmou o desenho: a quarentena aconteceu e a falha virou alerta.
+
+**MISP: avistamento "registrado" para IP desconhecido.** No MISP 3.0, o `/sightings/add` responde HTTP 200 mesmo quando nenhum indicador tem o IP, só com uma mensagem no corpo. A primeira versão tratava qualquer 200 como sucesso e gerou um 100583 falso. Agora o script exige o objeto `Sighting` na resposta; a mensagem de "nenhum atributo" vira log informativo, e qualquer outra resposta vira erro.
+
 **Relógio do FortiGate.** A VM estava com fuso do Pacífico e, depois de suspensa, com a data do dia anterior. Os logs chegavam ao Wazuh com horário inconsistente. Fuso e NTP agora fazem parte da configuração.
 
 ## O que mudaria em produção
 
 - Monitoramento de métricas e tendência (Zabbix ou Prometheus), além do heartbeat: crescimento do indexer, fila do analysisd, eventos por segundo.
-- Lista CTI alimentada por feed (MISP, AbuseIPDB, etc.) com recompilação agendada.
-- Suporte a IPv6 no script.
-- Escalonamento de TTL para reincidentes (5 min, depois 1 h, depois 24 h).
+- MISP com certificado de uma CA interna, backup do banco e, se a equipe participar de uma comunidade, um *sharing group* para publicar de forma revisada os IPs que mais aparecem nas quarentenas.
 - Alertas de nível 14+ abrindo chamado automaticamente, além do Slack.

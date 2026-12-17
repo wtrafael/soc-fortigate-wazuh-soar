@@ -8,6 +8,9 @@ Nenhum token, senha ou URL de webhook real deve entrar no repositório. Os valor
 |---|---|---|
 | Token da API do FortiGate | `/var/ossec/etc/fortigate-quarantine.conf` | `root:wazuh 640` |
 | URL do webhook do Slack | `/var/ossec/etc/ossec.conf` | padrão do Wazuh |
+| Chave do AbuseIPDB | `/var/ossec/etc/abuseipdb.key` | `root:wazuh 640` |
+| Chave da API do MISP | `/var/ossec/etc/misp.key` | `root:wazuh 640` |
+| URL de ping do Healthchecks.io | `/etc/soc-heartbeat.conf` | `root:root 600` |
 
 Antes de cada commit, vale rodar um scanner como o [gitleaks](https://github.com/gitleaks/gitleaks):
 
@@ -15,7 +18,7 @@ Antes de cada commit, vale rodar um scanner como o [gitleaks](https://github.com
 gitleaks detect --source . -v
 ```
 
-Se um segredo for commitado por engano, considere-o vazado: revogue o token no FortiGate (`execute api-user generate-key` gera um novo) ou o webhook no Slack, e só depois limpe o histórico.
+Se um segredo for commitado por engano, considere-o vazado: revogue o token no FortiGate (`execute api-user generate-key` gera um novo), o webhook no Slack ou a chave no MISP (*Auth keys*), e só depois limpe o histórico.
 
 ## Reportar um problema
 

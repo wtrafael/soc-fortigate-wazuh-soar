@@ -43,7 +43,8 @@ SYSLOG_SERVER=192.168.20.200
 SYSLOG_TLS=true
 
 # Feed de CTI (--update-cti, uma vez por dia pelo cron).
-# Fontes disponíveis: spamhaus_drop, feodo, et_compromised.
+# Fontes disponíveis: spamhaus_drop, feodo, et_compromised, misp.
+# "misp" usa a instância configurada abaixo (MISP_URL).
 CTI_FEEDS=spamhaus_drop,feodo,et_compromised
 # Lista gerada (a mesma das regras 100550/100551) e lista de entradas manuais
 CTI_LIST=/var/ossec/etc/lists/cti-malicious-ips
@@ -51,3 +52,19 @@ CTI_LOCAL=/var/ossec/etc/lists/cti-local
 CTI_MAX_ENTRIES=300000
 # Reinicia o Wazuh quando a lista muda (o CDB só é recarregado no início)
 CTI_RESTART=true
+
+# MISP (opcional). Vazio = integração desligada.
+# Usuário próprio com role "User" e chave restrita ao IP do manager.
+MISP_URL=https://192.0.2.12
+# Chave em arquivo separado (root:wazuh, 640), nunca neste .conf
+MISP_KEY_FILE=/var/ossec/etc/misp.key
+# Certificado do MISP (ou da CA que o assinou)
+MISP_CA_FILE=/var/ossec/etc/misp-ca.pem
+# Só indicadores criados ou alterados nos últimos N dias entram na lista CTI.
+# 0 = sem janela: use só se todos os eventos de IP forem feeds com "delta
+# merge", que já removem do MISP o que saiu da lista de origem.
+MISP_DAYS=30
+# Cada quarentena vira um avistamento nos indicadores do MISP que tenham o IP
+MISP_SIGHTINGS=true
+# Trava de segurança: páginas de 10.000 IPs lidas no máximo
+MISP_MAX_PAGES=50

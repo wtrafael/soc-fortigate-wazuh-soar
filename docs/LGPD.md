@@ -20,9 +20,10 @@ Uma solução de monitoramento de segurança trata dados pessoais o tempo todo, 
 - **Bloqueio temporário.** O IP fica no FortiGate por 5 minutos e é removido automaticamente. Reincidentes ficam até 24 horas.
 - **Histórico mínimo de reincidência.** O arquivo de ocorrências guarda só IP e horários das últimas 24 horas; registros mais antigos são apagados a cada gravação. O diretório tem permissão restrita ao root.
 - **Menor privilégio.** O usuário de API do FortiGate só altera objetos de endereço e só aceita conexão vinda do manager.
-- **Segredos fora do repositório.** Token da API e URL do webhook ficam em arquivos locais com permissão restrita, listados no `.gitignore`.
+- **Segredos fora do repositório.** Token da API, URL do webhook e chaves do AbuseIPDB e do MISP ficam em arquivos locais com permissão restrita, listados no `.gitignore`.
 - **Heartbeat externo.** O aviso enviado ao Healthchecks.io contém só o estado de serviços, processos e disco do manager; nenhum dado pessoal.
 - **Consulta de reputação (AbuseIPDB).** O IP público de origem de um alerta é enviado ao AbuseIPDB, serviço sediado fora do Brasil, para obter a reputação. Isso é transferência internacional (art. 33) de um dado pessoal, limitada ao necessário: só o IP, só de alertas acima do nível de notificação, nunca de IPs internos, e no máximo uma vez a cada 24 h por IP. Sem o arquivo de chave, nada é enviado.
+- **MISP.** A instância fica na rede de gestão, sem exposição externa. O Wazuh lê dela apenas IPs e grava avistamentos só em indicadores que já existem; nenhum IP novo é publicado automaticamente. O avistamento guarda o IP (que já estava no indicador), o horário e a regra que disparou. Se a instância compartilhar eventos com outras organizações, isso é compartilhamento de dado pessoal e precisa estar previsto no acordo da comunidade.
 - **Listas públicas de ameaças.** O `--update-cti` baixa listas públicas de redes e IPs maliciosos. Um IP desses pode ser o de uma pessoa com o equipamento comprometido; a lista serve só para decidir bloqueios temporários, é substituída a cada atualização e mantém a referência da fonte em cada entrada.
 - **Dados de exemplo fictícios.** IPs de laboratório (RFC 1918) e de documentação (RFC 5737); nenhum dado real de pessoa ou organização.
 
@@ -42,6 +43,7 @@ O Wazuh não apaga nada por padrão. Os prazos abaixo estão aplicados no labora
 | Histórico de reincidência | manager, `offenses.json` | 24 horas | o próprio script, a cada gravação |
 | Cache de reputação (AbuseIPDB) | manager | 24 horas | a própria integração |
 | Lista CTI | manager | substituída a cada dia | `--update-cti` |
+| Indicadores e avistamentos | MISP | enquanto o indicador existir; feeds de lista com *delta merge* removem o que sai da origem | configuração dos feeds no MISP |
 
 Os prazos do manager têm mínimo de 7 dias no script: um valor menor ou inválido no arquivo de configuração não apaga nada e gera alerta. A política ISM vale para índices novos e foi aplicada também aos existentes na instalação.
 

@@ -203,6 +203,81 @@ class CtiTest(unittest.TestCase):
         self.assertEqual(entries, {"8.8.8.8": "x"})
 
 
+class FakeMisp:
+    def __init__(self, pages=None, error=None, sighting=None):
+        self.pages = pages or []
+        self.error = error
+        self.sighting = sighting if sighting is not None else {"Sighting": {"id": "1"}}
+        self.calls = []
+
+    def call(self, method, path, payload=None, timeout=60):
+        self.calls.append((method, path, payload))
+        if self.error:
+            raise self.error
+        if path == "/attributes/restSearch":
+            page = payload["page"]
+            attrs = self.pages[page - 1] if page <= len(self.pages) else []
+            return {"response": {"Attribute": attrs}}
+        return self.sighting
+
+
+class MispTest(unittest.TestCase):
+    def test_query(self):
+        q = ar.misp_query(30, 2)
+        self.assertEqual(q["timestamp"], "30d")
+        self.assertEqual(q["returnFormat"], "json")
+        self.assertEqual(q["to_ids"], 1)
+        self.assertEqual(q["page"], 2)
+        self.assertNotIn("timestamp", ar.misp_query(0, 1))
+
+    def test_nets_ignore_invalid(self):
+        nets = ar.misp_nets([{"value": "203.0.113.7"}, {"value": "lixo"}, {"value": ""}])
+        self.assertEqual([str(n) for n, _ in nets], ["203.0.113.7/32"])
+
+    def test_pagination(self):
+        size = ar.MISP_PAGE_SIZE
+        full = [{"value": "8.8.8.8"}] * size
+        misp = FakeMisp([full, [{"value": "1.1.1.1"}]])
+        nets = ar.fetch_misp(misp, 30, 10)
+        self.assertEqual(len(nets), size + 1)
+        self.assertEqual(len(misp.calls), 2)  # página incompleta encerra sem pedir a 3ª
+
+    def test_page_limit(self):
+        full = [{"value": "8.8.8.8"}] * ar.MISP_PAGE_SIZE
+        with self.assertRaises(RuntimeError):
+            ar.fetch_misp(FakeMisp([full, full, full]), 30, 2)
+
+    def test_private_filtered_in_cdb(self):
+        nets = ar.misp_nets([{"value": "10.0.0.5"}, {"value": "198.51.100.9"},
+                             {"value": "2001:db8::1"}, {"value": "1.2.3.4"}])
+        entries = ar.build_cti_entries({"misp": nets}, [])
+        self.assertEqual(entries, {"1.2.3.4": "misp"})
+
+    def test_sighting_ok(self):
+        misp = FakeMisp()
+        self.assertTrue(ar.misp_sighting(misp, ipaddress.ip_address("1.2.3.4"), "100515"))
+        self.assertEqual(misp.calls[0][2]["value"], "1.2.3.4")
+
+    def test_sighting_unknown_ip_http_200(self):
+        # Resposta real do MISP 3.0 para um IP que não está em nenhum indicador
+        misp = FakeMisp(sighting={"message": "Could not add the Sighting. Reason: "
+                                             "No valid attributes found that match the criteria."})
+        self.assertFalse(ar.misp_sighting(misp, "192.0.2.122", "100515"))
+
+    def test_sighting_unexpected_response(self):
+        with self.assertRaises(RuntimeError):
+            ar.misp_sighting(FakeMisp(sighting={"message": "Algo diferente"}), "1.2.3.4", "100515")
+
+    def test_sighting_unknown_ip(self):
+        err = ar.MispError(403, "No valid attributes found that match the criteria.")
+        self.assertFalse(ar.misp_sighting(FakeMisp(error=err), "1.2.3.4", "100515"))
+
+    def test_sighting_auth_error_raises(self):
+        err = ar.MispError(403, "Authentication failed.")
+        with self.assertRaises(ar.MispError):
+            ar.misp_sighting(FakeMisp(error=err), "1.2.3.4", "100515")
+
+
 class ExpiryTest(unittest.TestCase):
     def test_parse(self):
         self.assertEqual(ar.expiry_from_comment("Wazuh active response expira=1797343532"), 1797343532)

@@ -12,6 +12,12 @@
 #   --update-cti   baixa as listas públicas de IPs maliciosos, gera a lista CDB
 #                  usada pelas regras 100550/100551 e reinicia o Wazuh se mudou.
 #                  Uma vez por dia (a Spamhaus pede no máximo uma por hora).
+#                  Com a fonte "misp" em CTI_FEEDS, também puxa os IPs da
+#                  instância MISP configurada.
+#
+# Com MISP_URL definido, cada quarentena vira um avistamento (sighting) no
+# MISP, nos indicadores que já tenham aquele IP. Falha no MISP nunca impede o
+# bloqueio no FortiGate.
 #
 # Configuração em /var/ossec/etc/fortigate-quarantine.conf (root:wazuh, 640).
 # O wazuh-execd não repassa variáveis de ambiente customizadas para os scripts,
@@ -66,6 +72,13 @@ def load_conf():
         "CTI_LOCAL": "/var/ossec/etc/lists/cti-local",
         "CTI_MAX_ENTRIES": "300000",
         "CTI_RESTART": "true",
+        # MISP (opcional). A chave fica em arquivo próprio, fora deste .conf
+        "MISP_URL": "",
+        "MISP_KEY_FILE": "/var/ossec/etc/misp.key",
+        "MISP_CA_FILE": "",
+        "MISP_DAYS": "30",
+        "MISP_SIGHTINGS": "true",
+        "MISP_MAX_PAGES": "50",
         # IP para onde o FortiGate deve mandar o syslog; usado pelo --healthcheck
         "SYSLOG_SERVER": "",
         # true = o --healthcheck exige syslog com TLS (mode reliable + enc-algorithm high)
@@ -399,12 +412,17 @@ def update_cti(conf):
 
     feeds, failed, counts = {}, [], {}
     for name in wanted:
-        if name not in CTI_SOURCES:
-            log(f"erro: cti: fonte desconhecida '{name}' em CTI_FEEDS")
-            continue
-        url, fmt = CTI_SOURCES[name]
         try:
-            feeds[name] = parse_feed(download(url), fmt)
+            if name == "misp":
+                if not misp_enabled(conf):
+                    raise RuntimeError("fonte misp em CTI_FEEDS, mas MISP_URL está vazio")
+                feeds[name] = fetch_misp(Misp(conf), int(conf["MISP_DAYS"]), int(conf["MISP_MAX_PAGES"]))
+            elif name in CTI_SOURCES:
+                url, fmt = CTI_SOURCES[name]
+                feeds[name] = parse_feed(download(url), fmt)
+            else:
+                log(f"erro: cti: fonte desconhecida '{name}' em CTI_FEEDS")
+                continue
         except Exception as exc:
             failed.append(name)
             log(f"erro: cti: falha ao baixar {name}: {type(exc).__name__}: {exc}")
@@ -458,6 +476,124 @@ def update_cti(conf):
     log(f"cti: lista atualizada, {len(entries)} entradas ({detail}), Wazuh reiniciado")
 
 
+# ---------------------------------------------------------------------------
+# MISP
+# ---------------------------------------------------------------------------
+
+MISP_PAGE_SIZE = 10000
+
+
+class MispError(Exception):
+    def __init__(self, status, detail):
+        super().__init__(f"HTTP {status}: {detail}")
+        self.status = status
+        self.detail = detail
+
+
+class Misp:
+    def __init__(self, conf):
+        self.base = conf["MISP_URL"].rstrip("/")
+        with open(conf["MISP_KEY_FILE"], encoding="utf-8") as f:
+            self.key = f.read().strip()
+        if not self.key:
+            raise RuntimeError(f"chave do MISP vazia em {conf['MISP_KEY_FILE']}")
+        self.ctx = ssl.create_default_context(cafile=conf["MISP_CA_FILE"] or None)
+
+    def call(self, method, path, payload=None, timeout=60):
+        data = json.dumps(payload).encode() if payload is not None else None
+        req = urllib.request.Request(self.base + path, data=data, method=method, headers={
+            "Authorization": self.key,
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "User-Agent": "wazuh-misp/1.0",
+        })
+        try:
+            with urllib.request.urlopen(req, context=self.ctx, timeout=timeout) as resp:
+                return json.loads(resp.read().decode() or "{}")
+        except urllib.error.HTTPError as e:
+            try:
+                body = json.loads(e.read().decode() or "{}")
+            except ValueError:
+                body = {}
+            detail = body.get("message") or body.get("errors") or e.reason
+            raise MispError(e.code, str(detail)) from None
+
+
+def misp_query(days, page):
+    # Mesma consulta validada no laboratório. returnFormat "text" voltava vazio
+    # no MISP 3.0; JSON paginado funciona e permite validar cada valor.
+    query = {
+        "returnFormat": "json",
+        "type": ["ip-src", "ip-dst"],
+        "to_ids": 1,
+        "enforceWarninglist": 1,
+        "limit": MISP_PAGE_SIZE,
+        "page": page,
+    }
+    if int(days) > 0:  # 0 = sem janela (para feeds espelhados com delta merge)
+        query["timestamp"] = f"{int(days)}d"
+    return query
+
+
+def misp_nets(attributes):
+    """Converte atributos do MISP em [(rede, '')]. Valores inválidos são ignorados."""
+    nets = []
+    for attr in attributes:
+        try:
+            nets.append((ipaddress.ip_network(str(attr.get("value", "")).strip(), strict=False), ""))
+        except ValueError:
+            continue
+    return nets
+
+
+def fetch_misp(misp, days, max_pages):
+    """Lê todas as páginas de IPs do MISP. Falha se passar de max_pages."""
+    nets = []
+    for page in range(1, max_pages + 1):
+        data = misp.call("POST", "/attributes/restSearch", misp_query(days, page))
+        attrs = (data.get("response") or {}).get("Attribute") or []
+        if not attrs:
+            return nets
+        nets.extend(misp_nets(attrs))
+        if len(attrs) < MISP_PAGE_SIZE:
+            return nets
+    raise RuntimeError(f"mais de {max_pages} páginas de {MISP_PAGE_SIZE} IPs; aumente MISP_MAX_PAGES ou reduza MISP_DAYS")
+
+
+def misp_sighting(misp, ip, rule_id):
+    """Registra um avistamento do IP. Devolve True se algum indicador do MISP tinha o IP."""
+    try:
+        resp = misp.call("POST", "/sightings/add", {
+            "value": str(ip),
+            "type": "0",
+            "source": f"wazuh-fortigate regra {rule_id}",
+        }, timeout=10)
+    except MispError as e:
+        # Versões anteriores do MISP respondem com erro HTTP quando o IP não existe
+        if _misp_unknown(e.detail):
+            return False
+        raise
+    # O MISP 3.0 responde 200 nos dois casos: com o objeto "Sighting" quando
+    # gravou, ou só com "message" quando nenhum indicador tinha o valor.
+    if resp.get("Sighting"):
+        return True
+    message = str(resp.get("message") or resp)
+    if _misp_unknown(message):
+        return False
+    raise RuntimeError(f"resposta inesperada do MISP: {message[:200]}")
+
+
+def _misp_unknown(text):
+    """IP que não existe em nenhum indicador não é erro: é só um atacante novo.
+    Decide pela mensagem, não pelo status: chave inválida também volta 403."""
+    text = text.lower()
+    return "no valid attribute" in text or "could not find" in text
+
+
+def misp_enabled(conf):
+    return bool(conf.get("MISP_URL"))
+
+
 def handle_alert(conf):
     data = json.loads(sys.stdin.readline())
     command = data.get("command")
@@ -492,6 +628,14 @@ def handle_alert(conf):
         ttl = ttl_for(count, parse_tiers(conf))
         note = f" (ocorrência {count} em {fmt_duration(window)}, bloqueio de {fmt_duration(ttl)})"
         add(fgt, group, name, ip, ttl, note)
+        if misp_enabled(conf) and conf["MISP_SIGHTINGS"].lower() == "true":
+            try:
+                if misp_sighting(Misp(conf), ip, rule_id):
+                    log(f"misp: avistamento de {ip} registrado (regra {rule_id})")
+                else:
+                    log(f"misp: {ip} não consta em nenhum indicador, sem avistamento")
+            except Exception as exc:
+                log(f"erro: misp: avistamento de {ip} falhou: {type(exc).__name__}: {exc}")
     else:
         # O execd sempre chama o delete após o <timeout>. Para reincidentes o
         # bloqueio vale mais tempo; nesse caso fica para o --cleanup remover.
@@ -521,6 +665,13 @@ def main():
             healthcheck(fgt, group, conf["SYSLOG_SERVER"], conf["SYSLOG_TLS"].lower() == "true")
         except Exception as exc:
             log(f"erro: healthcheck: {type(exc).__name__}: {exc}")
+        if misp_enabled(conf):
+            try:
+                me = Misp(conf).call("GET", "/users/view/me", timeout=10)
+                if not (me.get("User") or {}).get("email"):
+                    raise RuntimeError("resposta inesperada de /users/view/me")
+            except Exception as exc:
+                log(f"erro: healthcheck: misp: {type(exc).__name__}: {exc}")
 
 
 if __name__ == "__main__":

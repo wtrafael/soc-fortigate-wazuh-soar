@@ -18,6 +18,8 @@ flowchart LR
     F -->|syslog TLS 6514, via rsyslog| M[Wazuh Manager<br/>192.168.20.200]
     W -->|agente: FIM + logs Apache| M
     L[(lista CTI)] -.-> M
+    P[MISP<br/>rede de gestão] -.->|IPs para a lista CTI| M
+    M -.->|avistamentos| P
     M -->|API REST pela rede de gestão| F
     M -->|webhook, dados mascarados| S[Slack]
 ```
@@ -28,6 +30,7 @@ flowchart LR
 | Kali | 192.168.10.0/24 | origem dos testes |
 | zhost (Ubuntu + Apache) | 192.168.20.100, sem saída para a internet | aplicação alvo, agente Wazuh |
 | Wazuh Manager | 192.168.20.200 (DMZ) + uma interface na rede de gestão | regras, lista CTI, active response, integração Slack |
+| MISP (Docker) | rede de gestão | indicadores de ameaça: alimenta a lista CTI e recebe os avistamentos |
 
 A API do FortiGate é acessada pela rede de gestão, não pela DMZ. Assim a interface da DMZ não precisa aceitar HTTPS administrativo. Na rede de gestão, FortiGate e manager usam **IP fixo**: com DHCP, uma troca de endereço derruba a quarentena sem gerar alerta.
 
@@ -49,7 +52,8 @@ Todas em [`wazuh-manager/rules/local_rules.xml`](wazuh-manager/rules/local_rules
 | 100570 | 13 | 6+ respostas 401/403 do mesmo IP em 30s | T1110 | Slack + quarentena |
 | 100580 | 3 | qualquer linha do script de quarentena | - | só registro |
 | 100582 | 10 | IP reincidente (3ª ocorrência em 24h, bloqueio de 24h) | - | Slack |
-| 100581 | 12 | erro do script ou do `--healthcheck` (no máximo 1 alerta a cada 30 min) | - | Slack |
+| 100583 | 7 | IP bloqueado que já era indicador no MISP (avistamento registrado) | - | só registro |
+| 100581 | 12 | erro do script, do `--healthcheck` ou do MISP (no máximo 1 alerta a cada 30 min) | - | Slack |
 
 Alguns pontos sobre o desenho:
 
@@ -66,7 +70,7 @@ Alguns pontos sobre o desenho:
 - **delete**: chamado pelo próprio Wazuh quando o `<timeout>` de 300s expira. Se a validade gravada no objeto ainda não passou (reincidente), mantém o bloqueio; senão, remove o membro do grupo e apaga o objeto.
 - **--cleanup**: rodado pelo cron a cada 5 minutos. Remove os bloqueios cuja validade já passou. Cobre o caso em que o manager reinicia durante uma quarentena: o execd perde a fila de timeouts e o `delete` nunca acontece.
 - **Heartbeat externo** ([`soc-heartbeat.sh`](wazuh-manager/heartbeat/soc-heartbeat.sh)): a cada 5 minutos confere serviços, processos do Wazuh e disco, e avisa o [Healthchecks.io](https://healthchecks.io/). Se os avisos pararem (manager desligado, travado ou sem rede), o alerta sai de fora, por e-mail ou Slack. É o único ponto que nada rodando no próprio manager consegue cobrir.
-- **--healthcheck**: também pelo cron. Confere se a API responde com certificado válido e token aceito, se o syslog do FortiGate aponta para o manager e, com `SYSLOG_TLS=true`, se está com TLS. Qualquer falha vira um alerta no Slack (regra 100581). Sem isso, a quarentena pode parar sem que ninguém perceba.
+- **--healthcheck**: também pelo cron. Confere se a API responde com certificado válido e token aceito, se o syslog do FortiGate aponta para o manager e, com `SYSLOG_TLS=true`, se está com TLS. Com o MISP configurado, confere também se a chave do MISP continua aceita. Qualquer falha vira um alerta no Slack (regra 100581). Sem isso, a quarentena pode parar sem que ninguém perceba.
 
 ![Grupo Wazuh-Quarantine no FortiGate com um IP bloqueado pelo Wazuh](docs/img/fortigate-quarantine-membros.png)
 
@@ -82,13 +86,14 @@ Durações e janela ficam em `TIERS` e `OFFENSE_WINDOW` no arquivo de configura�
 
 ## Lista de IPs maliciosos (CTI)
 
-As regras 100550/100551 consultam `etc/lists/cti-malicious-ips`, gerada uma vez por dia pelo `--update-cti` a partir de:
+As regras 100550/100551 consultam `etc/lists/cti-malicious-ips`, gerada uma vez por dia pelo `--update-cti` a partir de (cada fonte é ligada em `CTI_FEEDS`):
 
 | Fonte | Conteúdo |
 |---|---|
 | [Spamhaus DROP](https://www.spamhaus.org/drop/) | redes sequestradas ou operadas por criminosos |
 | [abuse.ch Feodo Tracker](https://feodotracker.abuse.ch/blocklist/) | C2 de botnets (quase vazio desde as operações policiais de 2021 e 2024, mantido por ser confiável) |
 | [Emerging Threats](https://rules.emergingthreats.net/blockrules/) | IPs comprometidos reportados |
+| [MISP](https://www.misp-project.org/) próprio (opcional) | IPs marcados para detecção (`to_ids`) nos eventos da instância, incluindo os feeds que ela importa |
 
 Durante a geração:
 
@@ -98,7 +103,18 @@ Durante a geração:
 - entradas manuais ficam em `cti-local` e sempre entram na lista;
 - a lista só é regravada (e o Wazuh reiniciado) quando muda, e o `wazuh-analysisd -t` valida antes; se recusar, a versão anterior volta.
 
-A Spamhaus pede que a lista não seja baixada mais de uma vez por hora; uma vez por dia é suficiente. Na primeira execução no laboratório a lista ficou com 14.992 entradas (13.207 da Spamhaus após a expansão para /24, 1.777 da Emerging Threats, 5 do Feodo Tracker).
+A Spamhaus pede que a lista não seja baixada mais de uma vez por hora; uma vez por dia é suficiente. Na primeira execução no laboratório a lista ficou com 14.992 entradas (13.207 da Spamhaus após a expansão para /24, 1.777 da Emerging Threats, 5 do Feodo Tracker). Com o MISP ligado, foi para 39.414 (24.420 do MISP).
+
+### MISP
+
+Com `MISP_URL` definido, a integração funciona nos dois sentidos:
+
+- **Recebe:** a fonte `misp` em `CTI_FEEDS` faz o `--update-cti` ler os IPs (`ip-src`/`ip-dst`) marcados para detecção e alterados nos últimos `MISP_DAYS` dias, em páginas de 10.000, respeitando as warninglists do MISP. Os filtros da lista CTI valem igual: IP privado, IPv6 e o que cruza a `ALLOWLIST` ficam de fora.
+- **Devolve:** cada quarentena registra um avistamento (sighting) no MISP, nos indicadores que já tenham aquele IP, com a regra que disparou como origem. Quem consulta o indicador no MISP vê que ele foi visto atacando este ambiente, e o Wazuh gera a 100583. IP que não está no MISP gera só uma linha de log.
+
+O bloqueio no FortiGate vem sempre antes. Se o MISP estiver fora do ar ou recusar a chave, a quarentena acontece do mesmo jeito e a falha vira alerta 100581.
+
+O usuário da integração tem a role `User`, numa organização própria, e a chave aceita conexões só do IP do manager. A chave **não pode** ser *read only*: o avistamento é uma escrita.
 
 ## Alertas no Slack e dados pessoais
 
@@ -208,10 +224,31 @@ sudo /var/ossec/active-response/bin/fortigate-quarantine.py --update-cti
 # integração Slack
 sudo install -o root -g wazuh -m 750 wazuh-manager/integrations/custom-slack /var/ossec/integrations/
 
+# MISP (opcional): certificado do MISP e chave do usuário da integração.
+# A chave é digitada sem eco e não fica no histórico do shell.
+scp usuario@IP_DO_MISP:/caminho/do/cert.pem /tmp/misp-ca.pem
+sudo install -o root -g wazuh -m 644 /tmp/misp-ca.pem /var/ossec/etc/misp-ca.pem && rm -f /tmp/misp-ca.pem
+sudo bash -c 'read -rsp "Chave MISP: " K; echo; umask 027; printf %s "$K" > /var/ossec/etc/misp.key; chgrp wazuh /var/ossec/etc/misp.key; chmod 640 /var/ossec/etc/misp.key'
+sudo nano /var/ossec/etc/fortigate-quarantine.conf   # MISP_URL e ",misp" no CTI_FEEDS
+
 # reputação no AbuseIPDB (opcional): chave em arquivo e diretório do cache
 sudo install -o root -g wazuh -m 640 /dev/null /var/ossec/etc/abuseipdb.key
 sudo nano /var/ossec/etc/abuseipdb.key        # cole só a chave, sem aspas
 sudo install -d -o wazuh -g wazuh -m 750 /var/ossec/var/abuseipdb
+```
+
+**MISP.** O laboratório usa o [misp-docker](https://github.com/MISP/misp-docker) oficial numa VM própria na rede de gestão (2 vCPU, 4 GB de RAM, 40 GB de disco, mínimo recomendado). Pontos que não estão no guia do projeto:
+
+- o nginx do container roda com UID/GID 101 e não sobe se não conseguir ler a chave TLS: `chgrp 101 ssl/key.pem && chmod 640 ssl/key.pem`;
+- habilitar um feed e ligar o *caching* não cria eventos: é preciso o *fetch*. Os feeds com IPs foram o Feodo Tracker e o blocklist.de; o CIRCL OSINT, que traz anos de eventos, ficou de fora por causa da memória;
+- nos feeds de lista (freetext), ligue o *delta merge*, para que o IP que sai da lista de origem também saia do MISP;
+- usuário `wazuh@...` com role `User`, chave com o IP do manager em *Allowed IPs*, sem *read only* e com expiração.
+
+Para buscar os feeds todo dia antes do `--update-cti` (das 6h23), na VM do MISP:
+
+```bash
+echo '53 5 * * * root cd /opt/misp-docker && docker compose exec -T --user www-data misp-core /var/www/MISP/app/Console/cake Server fetchFeed 1 all >/dev/null 2>&1' \
+  | sudo tee /etc/cron.d/misp-feeds
 ```
 
 **Heartbeat externo.** No [Healthchecks.io](https://healthchecks.io/), crie um check com período de 5 minutos e tolerância (grace) de 10 minutos, para não alertar durante reinícios planejados, e ligue a notificação ao canal desejado. Depois:
@@ -288,11 +325,12 @@ Os resultados da validação e os problemas encontrados no caminho estão em [`d
 - O rsyslog só aceita conexões do FortiGate e do próprio manager (`$AllowedSender`). Uma origem aberta ali permitiria que qualquer máquina injetasse eventos e provocasse quarentena.
 - O heartbeat depende de um serviço externo e de saída para a internet. Sem internet, ele alerta como se o manager tivesse caído, o que no caso é correto: os alertas do Slack também não sairiam.
 - O envio com TLS a partir do FortiGate não foi testado no laboratório: a VM usa licença de avaliação, que só permite criptografia fraca e recusou a importação da CA. O restante do caminho (TLS até o rsyslog, arquivo, Wazuh, regra e quarentena) foi validado com [`tests/send-tls-syslog.py`](tests/send-tls-syslog.py), que simula o FortiGate. Nessa VM o lab segue com syslog UDP e `SYSLOG_TLS=false`.
+- Os IPs do MISP entram na lista CTI uma vez por dia; um indicador novo só passa a bloquear na atualização seguinte. O avistamento, por outro lado, é registrado na hora da quarentena.
 - O reinício diário do Wazuh para recarregar a lista CTI interrompe a análise por alguns segundos e descarta os timeouts pendentes do active response (o `--cleanup` cobre esse caso).
 
 ## Roadmap
 
-- Integração com MISP para compartilhar e receber indicadores.
+Os itens planejados foram concluídos. Ideias para um ambiente de produção estão em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md#o-que-mudaria-em-produção).
 
 ## Estrutura
 
