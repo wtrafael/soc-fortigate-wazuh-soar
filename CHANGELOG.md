@@ -1,0 +1,47 @@
+# Changelog
+
+Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
+
+## [1.0.0] - 2026-12-17
+
+Primeira versão estável, validada no laboratório com FortiOS 8.0.2 (VM), Wazuh 4.11.2 e MISP 3.0.
+
+### Detecção
+
+- Inspeção SSL de entrada no FortiGate com o certificado do servidor e perfil de WAF dedicado.
+- Regras de WAF penduradas nas regras padrão do FortiGate (`if_group`), separando bloqueio de requisição (ataque) de bloqueio de resposta (configuração do servidor).
+- Detecção de SQLi, XSS, injeção de comando e scanner, com correlação de rajada por grupo (`if_matched_group`).
+- Detecção no servidor web: RCE na URL do `access.log`, força bruta por respostas 401/403 e arquivo executável novo no site (FIM).
+- Mapeamento MITRE ATT&CK nas regras.
+
+### Resposta
+
+- Quarentena automática do IP de origem no FortiGate pela API REST, com usuário de API restrito, TLS verificado e allowlist.
+- Bloqueio temporário e progressivo: 5 min, 1 h e 24 h para reincidentes, com alerta de reincidência.
+- Limpeza de bloqueios vencidos pelo cron, cobrindo reinícios do manager.
+
+### Inteligência de ameaças
+
+- Lista CTI gerada diariamente a partir de Spamhaus DROP, abuse.ch Feodo Tracker e Emerging Threats, com expansão para prefixos aceitos pelo CDB, filtros e validação antes de aplicar.
+- Integração com MISP: IPs do MISP na lista CTI e avistamento registrado a cada quarentena de um IP já conhecido.
+- Reputação do AbuseIPDB nos alertas do Slack, com cache.
+
+### Monitoramento da própria solução
+
+- Healthcheck da API do FortiGate, do destino e do TLS do syslog e da chave do MISP, com alerta em caso de falha.
+- Heartbeat externo pelo Healthchecks.io (serviços, processos do Wazuh e disco).
+- Syslog do FortiGate com TLS por meio do rsyslog, restrito às origens conhecidas.
+
+### Dados pessoais e segurança
+
+- Mascaramento de senhas, tokens, JWT, CPF, CNPJ e e-mail antes de enviar ao Slack.
+- Política de retenção: ISM no indexer (90 e 30 dias), limpeza diária no manager com prazo mínimo e rotação dos logs da automação.
+- Documentação de LGPD, segredos fora do repositório e varredura de segredos no CI.
+
+### Documentação e testes
+
+- Arquitetura, decisões, resultados da validação e registro dos problemas encontrados.
+- Runbook de operação com o diagnóstico de cada alerta.
+- Testes unitários dos scripts, validação dos XML e roteiro de cenários de ataque a partir do Kali.
+
+[1.0.0]: https://github.com/wtrafael/soc-fortigate-wazuh-soar/releases/tag/v1.0.0

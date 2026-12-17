@@ -326,6 +326,12 @@ sudo ./tests/run-scenarios.sh 192.168.20.100 eth0
 
 Os resultados da validação e os problemas encontrados no caminho estão em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md#validação).
 
+## Operação
+
+O [`docs/RUNBOOK.md`](docs/RUNBOOK.md) diz o que fazer quando cada alerta chega: o que significa, como confirmar e como resolver, incluindo falso positivo na quarentena, cada tipo de falha da automação (100581), fila do agente cheia (203), disco cheio e heartbeat em "down". Os casos que aconteceram no laboratório estão marcados.
+
+O histórico de versões está no [`CHANGELOG.md`](CHANGELOG.md).
+
 ## Limitações conhecidas
 
 - O bloqueio é reativo: a primeira requisição do atacante chega ao WAF e gera o log que dispara a regra. A lista CTI só antecipa o bloqueio para IPs já conhecidos.
@@ -339,7 +345,9 @@ Os resultados da validação e os problemas encontrados no caminho estão em [`d
 
 ## Roadmap
 
-Os itens planejados foram concluídos. Ideias para um ambiente de produção estão em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md#o-que-mudaria-em-produção).
+- Métricas e tendência (Zabbix ou Prometheus): disco, fila do analysisd e eventos por segundo ao longo do tempo, para ver o problema chegando antes do heartbeat acusar.
+
+Outras ideias para um ambiente de produção estão em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md#o-que-mudaria-em-produção).
 
 ## Estrutura
 
@@ -356,7 +364,7 @@ wazuh-manager/
   integrations/       integração Slack
   ossec.conf          trechos para o ossec.conf do manager
 wazuh-agent/          configuração do agente no servidor web
-docs/                 arquitetura, validação e LGPD
+docs/                 arquitetura, validação, LGPD e runbook de operação
 tests/                testes dos scripts, validação dos XML e roteiro de ataque
 .github/workflows/    CI: testes, XML e varredura de segredos
 ```
