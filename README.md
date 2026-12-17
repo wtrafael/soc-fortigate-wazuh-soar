@@ -352,7 +352,7 @@ O histórico de versões está no [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Roadmap
 
-- Criptografia PSK entre os agentes e o servidor do Zabbix.
+- Backup e teste de restauração do manager e do MISP (configuração, regras, `cti-local` e banco do MISP).
 
 Outras ideias para um ambiente de produção estão em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md#o-que-mudaria-em-produção).
 

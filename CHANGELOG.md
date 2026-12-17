@@ -2,6 +2,13 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [Não lançado]
+
+### Segurança
+
+- PSK entre os agentes e o servidor do Zabbix; conexões sem criptografia recusadas.
+- URL do webhook do Slack guardada no tipo de mídia do Zabbix, fora do *Action log*.
+
 ## [1.1.0] - 2026-12-17
 
 ### Adicionado

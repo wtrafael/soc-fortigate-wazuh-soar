@@ -14,6 +14,7 @@ O heartbeat avisa quando algo já quebrou. O Zabbix guarda a série histórica, 
 
 - **Zabbix 8.0 LTS** com PostgreSQL, em três containers com limite de memória (cerca de 1,1 GB no total), para caber ao lado do MISP numa VM de 4 GB.
 - **Agentes só ativos.** Os agentes conectam no servidor (porta 10051); nenhuma porta nova precisa ser aberta nos hosts monitorados.
+- **PSK por host.** A conexão entre agente e servidor usa TLS com chave compartilhada. Sem ela, o agente ativo se identifica só pelo nome, e qualquer máquina da rede poderia mandar métricas falsas em nome do manager (por exemplo, "0 eventos descartados" enquanto o Wazuh perde eventos).
 - **Métricas do Wazuh por arquivo intermediário.** Os arquivos de estado do Wazuh (`wazuh-analysisd.state`, `wazuh-remoted.state`) só são legíveis pelo grupo `wazuh`. Pôr o usuário `zabbix` nesse grupo daria a ele leitura do token do FortiGate e das chaves do MISP e do AbuseIPDB. Em vez disso, o `wazuh-metrics.sh` roda como root e grava só números em `/var/lib/wazuh-metrics/metrics.json`, que o agente lê.
 - **Contadores viram taxa.** Os arquivos de estado acumulam desde a subida do daemon; o template calcula eventos por segundo. Depois de um reinício, a primeira diferença negativa é descartada.
 - **Alertas no mesmo canal do Slack**, por webhook de entrada (e não pela mídia nativa, que pede token de bot). A URL fica no parâmetro `url` do tipo de mídia, que só o Super admin vê. O campo *Send to* da mídia do usuário recebe só um rótulo, porque ele aparece em texto claro no *Action log*.
@@ -51,6 +52,17 @@ sudo sed -i 's/^Server=.*/Server=IP_DO_ZABBIX/; s/^ServerActive=.*/ServerActive=
 sudo systemctl enable --now zabbix-agent2
 ```
 
+**PSK em cada agente** (a chave fica só na VM e na interface):
+
+```bash
+sudo bash -c 'umask 077; openssl rand -hex 32 > /etc/zabbix/zabbix_agent2.psk'
+sudo chown zabbix:zabbix /etc/zabbix/zabbix_agent2.psk && sudo chmod 400 /etc/zabbix/zabbix_agent2.psk
+printf '%s\n' 'TLSConnect=psk' 'TLSAccept=psk' 'TLSPSKIdentity=PSK-wazuh-manager' 'TLSPSKFile=/etc/zabbix/zabbix_agent2.psk' \
+  | sudo tee /etc/zabbix/zabbix_agent2.d/psk.conf
+```
+
+Na aba *Encryption* do host: *Connections to host* PSK, a mesma identidade e a mesma chave. Para trocar sem perder coleta, marque primeiro *No encryption* e *PSK* em *Connections from host*, reinicie o agente e, quando a coluna *Agent encryption* mostrar PSK, deixe só *PSK*.
+
 Na VM do próprio servidor, o agente usa `ServerActive=127.0.0.1` e `Server=127.0.0.1,172.16.0.0/12` (a faixa da rede do Docker).
 
 **Na interface:**
@@ -82,6 +94,6 @@ echo "\$nrconf{restart} = 'l';" | sudo tee /etc/needrestart/conf.d/90-somente-li
 
 Disco, memória, CPU e rede vêm do template oficial do Linux. Os itens de espaço por partição aparecem na primeira hora, depois da descoberta automática.
 
-## Próximo passo recomendado
+## Em produção
 
-Os agentes estão sem criptografia (*Agent encryption: None*). As métricas não têm dado sensível, mas qualquer máquina da rede de gestão poderia se passar por um host e mandar números falsos. Em produção, use PSK por host (`TLSConnect=psk`, `TLSAccept=psk`, `TLSPSKIdentity`, `TLSPSKFile`) e configure a mesma chave na aba *Encryption* do host.
+Com muitos hosts, troque a PSK por certificados assinados por uma CA interna: cada agente tem o próprio certificado, e revogar um não exige trocar chaves nos outros.

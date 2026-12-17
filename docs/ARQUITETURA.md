@@ -115,7 +115,7 @@ O heartbeat responde "está de pé?"; faltava "está piorando?". O disco do mana
 
 - **Zabbix e não Prometheus:** um servidor só com interface, alarmes e histórico, numa VM já existente; o Prometheus pediria exporters, Grafana e Alertmanager.
 - **Arquivo intermediário em vez de grupo `wazuh`:** o agente do Zabbix lê um JSON só com números, gerado por um script root. Dar ao usuário `zabbix` o grupo `wazuh` seria simples, mas abriria o token do FortiGate e as chaves do MISP e do AbuseIPDB a mais um processo.
-- **Agentes ativos:** nenhuma porta nova nos hosts monitorados.
+- **Agentes ativos com PSK:** nenhuma porta nova nos hosts monitorados, e o servidor só aceita métricas de quem tem a chave do host.
 - **Webhook de entrada no Slack:** o mesmo mecanismo do Wazuh, sem token de bot, com a URL fora do repositório, guardada no tipo de mídia (visível só para Super admin) e validada pelo script.
 
 ### Allowlist e validação do IP
@@ -170,6 +170,7 @@ Executada em 15/12/2026 com `tests/run-scenarios.sh`, a partir do Kali, cada cen
 | Avistamento no MISP | .124 (indicador de teste) e .125 | 100583 | `.124` em quarentena e avistamento registrado no indicador, com alerta 100583; `.125`, fora do MISP, em quarentena e só uma linha de log |
 | MISP recusando escrita | chave *read only* | 100581 | quarentena feita normalmente; falha do avistamento registrada como erro |
 | Métricas no Zabbix | manager e VM do MISP | - | 15 itens do Wazuh coletando (eventos por segundo, filas, descartes, sessões de agentes, falhas da automação, lista CTI) além do template do Linux |
+| PSK nos agentes do Zabbix | manager e VM do MISP | - | coluna *Agent encryption* com PSK nos dois hosts, coleta sem interrupção na troca e conexão sem criptografia desabilitada |
 | Alarme do Zabbix no Slack | agente da VM do MISP parado | - | "Active checks are not available" (alta) cerca de 7 min depois do `stop`, entregue no canal do Slack |
 | Disco do manager cheio (incidente real) | manager | 100581, 203 | heartbeat apontou `/` e `/var` em 99% e o Healthchecks.io avisou no Slack; causa encontrada e disco de volta a 30% |
 
@@ -307,7 +308,7 @@ A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou 
 
 ## O que mudaria em produção
 
-- Zabbix em VM própria, com PSK entre agentes e servidor e certificado de CA interna; monitoramento também do FortiGate (SNMP ou API) e do servidor web.
+- Zabbix em VM própria, com certificados de CA interna para os agentes (em vez de PSK) e para a interface; monitoramento também do FortiGate (SNMP ou API) e do servidor web.
 - Disco dimensionado para a detecção de vulnerabilidades (a base passa de 10 GB), com o módulo ligado e os reinícios do `--update-cti` fora da janela de atualização da base.
 - MISP com certificado de uma CA interna, backup do banco e, se a equipe participar de uma comunidade, um *sharing group* para publicar de forma revisada os IPs que mais aparecem nas quarentenas.
 - Alertas de nível 14+ abrindo chamado automaticamente, além do Slack.
