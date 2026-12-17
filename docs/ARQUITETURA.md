@@ -181,6 +181,7 @@ Executada em 15/12/2026 com `tests/run-scenarios.sh`, a partir do Kali, cada cen
 | PSK nos agentes do Zabbix | manager e VM do MISP | - | coluna *Agent encryption* com PSK nos dois hosts, coleta sem interrupção na troca e conexão sem criptografia desabilitada |
 | Alarme do Zabbix no Slack | agente da VM do MISP parado | - | "Active checks are not available" (alta) cerca de 7 min depois do `stop`, entregue no canal do Slack |
 | Backup das VMs | manager e VM do MISP | - | arquivos cifrados de 1 MB (manager, 173 itens) e 150 MB (MISP e Zabbix, 43 itens), puxados para o Windows e decifrados com a chave privada |
+| Restauração de arquivo do manager | `local_rules.xml` decifrado no Windows | - | SHA-256 igual ao do arquivo em produção no manager |
 | Restauração do banco do MISP | dump importado num MariaDB temporário | - | 1.197 eventos e 281.373 atributos, iguais à instância real; importação em 1 min 30 s |
 | Disco do manager cheio (incidente real) | manager | 100581, 203 | heartbeat apontou `/` e `/var` em 99% e o Healthchecks.io avisou no Slack; causa encontrada e disco de volta a 30% |
 

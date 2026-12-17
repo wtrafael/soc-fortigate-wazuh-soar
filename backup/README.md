@@ -103,7 +103,7 @@ Um backup só vale se a restauração foi testada. O teste mínimo, sem mexer em
 1. Decifrar o backup do manager na máquina dos backups e comparar o `sha256` de um arquivo restaurado (por exemplo, `local_rules.xml`) com o do manager.
 2. Importar o dump do MISP num MariaDB temporário e comparar o número de eventos e atributos com a instância real.
 
-No laboratório, o dump do MISP (150 MB compactado) voltou com 1.197 eventos e 281.373 atributos, iguais à instância real, e a importação levou 1 min 30 s:
+No laboratório, o `local_rules.xml` decifrado no Windows teve o mesmo SHA-256 do arquivo no manager, e o dump do MISP (150 MB compactado) voltou com 1.197 eventos e 281.373 atributos, iguais à instância real, e a importação levou 1 min 30 s:
 
 ```bash
 docker run -d --name restore-test --memory 512m -e MARIADB_ROOT_PASSWORD=teste -e MARIADB_DATABASE=misp mariadb:10.11
