@@ -333,6 +333,10 @@ Os resultados da validação e os problemas encontrados no caminho estão em [`d
 
 O heartbeat diz se o manager está de pé; o Zabbix mostra a tendência: disco, memória, eventos por segundo, uso das filas do Wazuh, descartes, agentes conectados, falhas da automação e tamanho da lista CTI. Os alarmes vão para o mesmo canal do Slack. Instalação e desenho em [`monitoring/zabbix/`](monitoring/zabbix/README.md).
 
+## Backup e restauração
+
+Backup diário de cada VM, cifrado para uma chave pública com `openssl cms`: as VMs cifram, mas só a chave privada, guardada fora delas, abre o arquivo. Entram a configuração e o estado do manager e os bancos do MISP e do Zabbix. Uma máquina externa puxa os arquivos por `scp` e verifica se abrem; o Zabbix alarma se o backup atrasar ou encolher. A restauração do banco do MISP foi testada num MariaDB temporário. Detalhes em [`backup/`](backup/README.md).
+
 ## Operação
 
 O [`docs/RUNBOOK.md`](docs/RUNBOOK.md) diz o que fazer quando cada alerta chega: o que significa, como confirmar e como resolver, incluindo falso positivo na quarentena, cada tipo de falha da automação (100581), fila do agente cheia (203), disco cheio e heartbeat em "down". Os casos que aconteceram no laboratório estão marcados.
@@ -352,7 +356,7 @@ O histórico de versões está no [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Roadmap
 
-- Backup e teste de restauração do manager e do MISP (configuração, regras, `cti-local` e banco do MISP).
+- Snapshots do `wazuh-indexer` num repositório externo, para que o histórico de alertas também sobreviva à perda do manager.
 
 Outras ideias para um ambiente de produção estão em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md#o-que-mudaria-em-produção).
 
@@ -371,6 +375,7 @@ wazuh-manager/
   integrations/       integração Slack
   ossec.conf          trechos para o ossec.conf do manager
 wazuh-agent/          configuração do agente no servidor web
+backup/               backup cifrado das VMs, puxador para Windows e procedimento de restauração
 monitoring/zabbix/    métricas: compose do Zabbix, exportador do Wazuh, template e alerta no Slack
 docs/                 arquitetura, validação, LGPD e runbook de operação
 tests/                testes dos scripts, validação dos XML e roteiro de ataque

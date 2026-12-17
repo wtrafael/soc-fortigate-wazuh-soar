@@ -26,10 +26,10 @@ jobs:
       - name: Sintaxe dos YAML do Zabbix
         run: |
           pip install --quiet pyyaml
-          python3 -c "import sys,yaml; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" monitoring/zabbix/*.yaml
+          python3 -c "import sys,yaml; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" monitoring/zabbix/*.yaml backup/*.yaml
 
       - name: Sintaxe dos scripts shell
-        run: bash -n tests/run-scenarios.sh && bash -n wazuh-manager/retention/soc-retencao.sh && bash -n wazuh-manager/heartbeat/soc-heartbeat.sh && bash -n monitoring/zabbix/wazuh-metrics.sh
+        run: bash -n tests/run-scenarios.sh && bash -n wazuh-manager/retention/soc-retencao.sh && bash -n wazuh-manager/heartbeat/soc-heartbeat.sh && bash -n monitoring/zabbix/wazuh-metrics.sh && bash -n backup/soc-backup.sh
 
   segredos:
     runs-on: ubuntu-latest

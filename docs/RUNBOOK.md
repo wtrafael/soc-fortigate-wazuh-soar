@@ -188,11 +188,22 @@ Chegam no mesmo canal do Slack, com o prefixo `Zabbix` e a severidade. Os do Waz
 | Lista CTI encolheu mais de 50% | Veja a última linha `cti:` do `active-responses.log`: qual fonte caiu. Se foi o MISP, veja os feeds dele. |
 | Métricas não chegam | Agente do Zabbix ou cron do `wazuh-metrics.sh` parados no manager. |
 | Active checks are not available | O agente do host parou de falar com o Zabbix: host desligado, agente parado ou rede. |
+| Backup do SOC atrasado (mais de 26 h) | `grep -a soc-backup /var/log/syslog` na VM (no manager, também no `active-responses.log`). Causas comuns: certificado ausente em `/etc/soc-backup`, dump falhando porque o container do banco está parado, disco cheio. |
+| Backup do SOC encolheu mais de 50% | Compare o `MANIFESTO.txt` dos dois últimos backups. No MISP, uma limpeza grande de eventos explica; um dump cortado, não. |
 | Espaço em disco (template do Linux) | Ver a seção "Disco cheio". Na VM do MISP, confira com `vgs` se sobrou espaço livre no LVM **(caso real)**. |
 
 Um alarme que não chega ao Slack aparece com ícone vermelho na coluna *Actions* do problema; o motivo está em *Reports → Action log* **(caso real)**. Se chega o alarme e não chega o "resolvido", falta uma linha em *Recovery operations* na ação **(caso real)**.
 
 O *Action log* mostra o campo *Send to* de cada envio. Por isso a URL do webhook fica no tipo de mídia e não ali; não compartilhe prints dessa tela sem conferir **(caso real)**.
+
+## Restauração
+
+O procedimento completo está em [`backup/README.md`](../backup/README.md#restauração). Na pressa, lembre:
+
+- A chave privada não está em nenhuma VM: ela vem do cofre ou da máquina dos backups.
+- Restaure o manager numa VM com a **mesma versão** do Wazuh (está no `MANIFESTO.txt`).
+- O banco do MISP leva cerca de 1 min 30 s para importar no laboratório (dump de 150 MB compactado).
+- Material decifrado tem todos os segredos: apague com `shred -u` (Linux) ou `Remove-Item` (Windows) logo depois.
 
 ## Manutenção periódica
 
@@ -201,4 +212,5 @@ O *Action log* mostra o campo *Send to* de cada envio. Por isso a URL do webhook
 | Antes de expirar | token da API do FortiGate, chave do MISP, certificados (gestão do FortiGate, syslog TLS, MISP) |
 | Mensal | `grep ' erro:'` no `active-responses.log` para falhas que se resolveram sozinhas; tamanho do disco |
 | A cada mudança de regra | `wazuh-logtest` com uma linha real e `python3 -m unittest discover -s tests` |
+| Trimestral | teste de restauração: um arquivo do manager por hash e o banco do MISP num MariaDB temporário |
 | A cada mudança no FortiGate | `--healthcheck` na mão e um cenário do `run-scenarios.sh` |

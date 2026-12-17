@@ -12,6 +12,7 @@ Nenhum token, senha ou URL de webhook real deve entrar no repositório. Os valor
 | Chave da API do MISP | `/var/ossec/etc/misp.key` | `root:wazuh 640` |
 | URL de ping do Healthchecks.io | `/etc/soc-heartbeat.conf` | `root:root 600` |
 | Senha do banco do Zabbix | `/opt/zabbix/.env` | `root:root 600` |
+| Chave privada do backup | só no cofre e na máquina dos backups | nunca nas VMs |
 | Chave PSK do agente do Zabbix | `/etc/zabbix/zabbix_agent2.psk` (cada host) | `zabbix:zabbix 400` |
 | Senha do `Admin` e URL do webhook no Zabbix | banco do Zabbix (parâmetro `url` do tipo de mídia) | só Super admin |
 

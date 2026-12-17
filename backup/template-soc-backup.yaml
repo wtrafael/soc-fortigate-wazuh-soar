@@ -1,0 +1,47 @@
+zabbix_export:
+  version: '7.0'
+  template_groups:
+    - uuid: 3d951a025f9c40bdac387cd1be0c4a20
+      name: Templates/Applications
+  templates:
+    - uuid: 05e50cb7bbff421bb78bcde33093499c
+      template: 'SOC backup by Zabbix agent active'
+      name: 'SOC backup by Zabbix agent active'
+      description: 'Idade e tamanho do backup cifrado gerado pelo soc-backup.sh (soc-fortigate-wazuh-soar).'
+      groups:
+        - name: Templates/Applications
+      items:
+        - uuid: a9da8e3ba54743e1aaa49f0cad31ffc8
+          name: 'Backup: idade do mais recente'
+          type: ZABBIX_ACTIVE
+          key: soc.backup.age
+          delay: 10m
+          history: 30d
+          value_type: UNSIGNED
+          units: s
+          tags:
+            - tag: component
+              value: backup
+          triggers:
+            - uuid: 74af86c0cc624666a8c2ded1891b56f8
+              expression: 'last(/SOC backup by Zabbix agent active/soc.backup.age)>93600'
+              name: 'Backup do SOC atrasado (mais de 26 h)'
+              priority: AVERAGE
+              description: 'O cron do soc-backup.sh não gerou arquivo novo. Ver a linha soc-backup no syslog ou no active-responses.log.'
+        - uuid: d521050d5c784d6dab217e7de344d8c9
+          name: 'Backup: tamanho do mais recente'
+          type: ZABBIX_ACTIVE
+          key: soc.backup.size
+          delay: 10m
+          history: 90d
+          value_type: UNSIGNED
+          units: B
+          tags:
+            - tag: component
+              value: backup
+          triggers:
+            - uuid: 5d61fe2a288748af9718d658a55d479b
+              expression: 'last(/SOC backup by Zabbix agent active/soc.backup.size)<0.5*last(/SOC backup by Zabbix agent active/soc.backup.size,#2) and last(/SOC backup by Zabbix agent active/soc.backup.size,#2)>0'
+              name: 'Backup do SOC encolheu mais de 50%'
+              priority: WARNING
+              description: 'Um dump pode ter saído incompleto. Compare o MANIFESTO.txt dos dois últimos backups.'

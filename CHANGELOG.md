@@ -4,6 +4,10 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 
 ## [Não lançado]
 
+### Adicionado
+
+- Backup diário cifrado com `openssl cms` (manager, MISP e Zabbix), puxado para uma máquina externa, monitorado pelo Zabbix e com restauração do MISP testada.
+
 ### Segurança
 
 - PSK entre os agentes e o servidor do Zabbix; conexões sem criptografia recusadas.
