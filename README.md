@@ -2,6 +2,10 @@
 
 [![CI](https://github.com/wtrafael/soc-fortigate-wazuh-soar/actions/workflows/ci.yml/badge.svg)](https://github.com/wtrafael/soc-fortigate-wazuh-soar/actions/workflows/ci.yml)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/wtrafael/soc-fortigate-wazuh-soar)](https://github.com/wtrafael/soc-fortigate-wazuh-soar/releases)
+![FortiOS 8.0](https://img.shields.io/badge/FortiOS-8.0-informational)
+![Wazuh 4.11](https://img.shields.io/badge/Wazuh-4.11-informational)
+![Zabbix 8.0 LTS](https://img.shields.io/badge/Zabbix-8.0%20LTS-informational)
 
 Laboratório de defesa para uma aplicação web publicada em DMZ. O FortiGate faz a inspeção SSL e o WAF na entrada, manda os logs para o Wazuh, e o Wazuh correlaciona esses eventos com os logs do Apache e com o FIM do servidor. Quando uma regra de maior severidade dispara, um active response coloca o IP de origem em quarentena no FortiGate pela API REST e tira automaticamente depois de um tempo que cresce com a reincidência: 5 minutos, 1 hora, 24 horas. Os alertas vão para um canal do Slack com dados pessoais e segredos mascarados.
 
