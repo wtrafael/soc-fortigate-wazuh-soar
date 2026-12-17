@@ -287,7 +287,13 @@ sudo curl -s --cacert $CA -u admin -X POST "https://127.0.0.1:9200/_plugins/_ism
   -H 'Content-Type: application/json' -d '{"policy_id":"wazuh-curto"}'; echo
 ```
 
-Inclua o bloco de [`wazuh-manager/ossec.conf`](wazuh-manager/ossec.conf) no `/var/ossec/etc/ossec.conf` com a URL real do webhook. Depois:
+Inclua o bloco de [`wazuh-manager/ossec.conf`](wazuh-manager/ossec.conf) no `/var/ossec/etc/ossec.conf` com a URL real do webhook. Num disco pequeno como o do laboratório (38 GB), desligue também a detecção de vulnerabilidades, que este projeto não usa: a base dela passa de 10 GB e lotou o disco uma vez (detalhes em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md#problemas-encontrados)).
+
+```bash
+sudo sed -i '/<vulnerability-detection>/,/<\/vulnerability-detection>/ s|<enabled>yes</enabled>|<enabled>no</enabled>|' /var/ossec/etc/ossec.conf
+```
+
+Depois:
 
 ```bash
 sudo /var/ossec/bin/wazuh-analysisd -t && sudo systemctl restart wazuh-manager

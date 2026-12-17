@@ -160,6 +160,7 @@ Executada em 15/12/2026 com `tests/run-scenarios.sh`, a partir do Kali, cada cen
 | MISP como fonte da CTI | MISP 3.0 com Feodo Tracker e blocklist.de | 100550 | 25.458 IPv4 públicos lidos em 3 páginas; lista com 39.414 entradas (24.420 do MISP após filtros e deduplicação) |
 | Avistamento no MISP | .124 (indicador de teste) e .125 | 100583 | `.124` em quarentena e avistamento registrado no indicador, com alerta 100583; `.125`, fora do MISP, em quarentena e só uma linha de log |
 | MISP recusando escrita | chave *read only* | 100581 | quarentena feita normalmente; falha do avistamento registrada como erro |
+| Disco do manager cheio (incidente real) | manager | 100581, 203 | heartbeat apontou `/` e `/var` em 99% e o Healthchecks.io avisou no Slack; causa encontrada e disco de volta a 30% |
 
 ### Capturas
 
@@ -279,10 +280,13 @@ A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou 
 
 **MISP: milhares de e-mails.** Um dia depois de configurado, chegaram mais de 4 mil e-mails do MISP em poucos minutos, um por evento, todos de 2019. O feed CIRCL OSINT, que traz anos de eventos já publicados, estava habilitado, e o fetch de todos os feeds o importou. O MISP manda uma notificação por evento publicado a cada usuário com *autoalert* ligado. Resolvido desabilitando o feed, reiniciando o `misp-core` para interromper a importação e desligando o *autoalert*; o agendamento passou a buscar os feeds pelo ID, em vez de `all`. A lista CTI não foi afetada: os eventos importados mantêm a data original e ficaram fora da janela de 30 dias.
 
+**Disco do manager em 99%.** No dia seguinte à integração com o MISP, o Slack passou a receber avisos seguidos. Não eram da CTI: eram 52 alertas da regra padrão 203 (*Agent event queue is full*), do agente do servidor web, e os avisos do heartbeat dizendo `disco / em 99%`. A fila do agente lotava porque o manager, sem disco, não dava conta dos eventos; o 203 era sintoma. O `du` mostrou 25 GB em `/var/ossec/queue`: 14 GB da base de CVEs do módulo de detecção de vulnerabilidades e 11 GB de temporários em `vd_updater/tmp`. O módulo vem ligado por padrão e atualiza a base de hora em hora; os vários reinícios daquele dia (testes e `--update-cti`) interromperam atualizações no meio, e cada tentativa deixou os arquivos baixados para trás. Como o projeto não usa esse módulo, ele foi desligado no laboratório e as duas pastas apagadas com o Wazuh parado; o disco voltou a 30%. O caso valida o heartbeat: foi ele que apontou a causa, e os logs e alertas do Wazuh não tinham nada a ver com o disco.
+
 **Relógio do FortiGate.** A VM estava com fuso do Pacífico e, depois de suspensa, com a data do dia anterior. Os logs chegavam ao Wazuh com horário inconsistente. Fuso e NTP agora fazem parte da configuração.
 
 ## O que mudaria em produção
 
 - Monitoramento de métricas e tendência (Zabbix ou Prometheus), além do heartbeat: crescimento do indexer, fila do analysisd, eventos por segundo.
+- Disco dimensionado para a detecção de vulnerabilidades (a base passa de 10 GB), com o módulo ligado e os reinícios do `--update-cti` fora da janela de atualização da base.
 - MISP com certificado de uma CA interna, backup do banco e, se a equipe participar de uma comunidade, um *sharing group* para publicar de forma revisada os IPs que mais aparecem nas quarentenas.
 - Alertas de nível 14+ abrindo chamado automaticamente, além do Slack.
