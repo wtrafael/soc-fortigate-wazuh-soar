@@ -244,10 +244,13 @@ sudo install -d -o wazuh -g wazuh -m 750 /var/ossec/var/abuseipdb
 - nos feeds de lista (freetext), ligue o *delta merge*, para que o IP que sai da lista de origem também saia do MISP;
 - usuário `wazuh@...` com role `User`, chave com o IP do manager em *Allowed IPs*, sem *read only* e com expiração.
 
-Para buscar os feeds todo dia antes do `--update-cti` (das 6h23), na VM do MISP:
+- desligue o envio de e-mail do MISP (ou o *autoalert* dos usuários) antes de importar qualquer feed de eventos: cada evento publicado vira uma notificação.
+
+Para buscar os feeds todo dia antes do `--update-cti` (das 6h23), na VM do MISP. Use os IDs dos feeds (os da tela de Feeds), não `all`: com `all`, qualquer feed habilitado por engano é importado inteiro.
 
 ```bash
-echo '53 5 * * * root cd /opt/misp-docker && docker compose exec -T --user www-data misp-core /var/www/MISP/app/Console/cake Server fetchFeed 1 all >/dev/null 2>&1' \
+FEEDS="12 19"   # Feodo Tracker e blocklist.de no laboratório
+echo "53 5 * * * root cd /opt/misp-docker && for f in $FEEDS; do docker compose exec -T --user www-data misp-core /var/www/MISP/app/Console/cake Server fetchFeed 1 \$f; done >/dev/null 2>&1" \
   | sudo tee /etc/cron.d/misp-feeds
 ```
 

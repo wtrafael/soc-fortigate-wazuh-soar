@@ -277,6 +277,8 @@ A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou 
 
 **MISP: avistamento "registrado" para IP desconhecido.** No MISP 3.0, o `/sightings/add` responde HTTP 200 mesmo quando nenhum indicador tem o IP, só com uma mensagem no corpo. A primeira versão tratava qualquer 200 como sucesso e gerou um 100583 falso. Agora o script exige o objeto `Sighting` na resposta; a mensagem de "nenhum atributo" vira log informativo, e qualquer outra resposta vira erro.
 
+**MISP: milhares de e-mails.** Um dia depois de configurado, chegaram mais de 4 mil e-mails do MISP em poucos minutos, um por evento, todos de 2019. O feed CIRCL OSINT, que traz anos de eventos já publicados, estava habilitado, e o fetch de todos os feeds o importou. O MISP manda uma notificação por evento publicado a cada usuário com *autoalert* ligado. Resolvido desabilitando o feed, reiniciando o `misp-core` para interromper a importação e desligando o *autoalert*; o agendamento passou a buscar os feeds pelo ID, em vez de `all`. A lista CTI não foi afetada: os eventos importados mantêm a data original e ficaram fora da janela de 30 dias.
+
 **Relógio do FortiGate.** A VM estava com fuso do Pacífico e, depois de suspensa, com a data do dia anterior. Os logs chegavam ao Wazuh com horário inconsistente. Fuso e NTP agora fazem parte da configuração.
 
 ## O que mudaria em produção
