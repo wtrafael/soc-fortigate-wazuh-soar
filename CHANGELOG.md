@@ -2,7 +2,7 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
-## [Não lançado]
+## [1.2.0] - 2026-12-17
 
 ### Adicionado
 
@@ -66,5 +66,6 @@ Primeira versão estável, validada no laboratório com FortiOS 8.0.2 (VM), Wazu
 - Runbook de operação com o diagnóstico de cada alerta.
 - Testes unitários dos scripts, validação dos XML e roteiro de cenários de ataque a partir do Kali.
 
+[1.2.0]: https://github.com/wtrafael/soc-fortigate-wazuh-soar/releases/tag/v1.2.0
 [1.1.0]: https://github.com/wtrafael/soc-fortigate-wazuh-soar/releases/tag/v1.1.0
 [1.0.0]: https://github.com/wtrafael/soc-fortigate-wazuh-soar/releases/tag/v1.0.0
