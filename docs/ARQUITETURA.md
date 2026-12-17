@@ -185,6 +185,10 @@ Heartbeat externo: o Healthchecks.io avisa quando o manager volta a mandar sinal
 
 ![Notificação do Healthchecks.io no Slack](img/healthchecks-heartbeat.png)
 
+Avistamentos no MISP, num evento de teste com IPs do laboratório. As linhas com origem `wazuh-fortigate regra 100515` foram gravadas pelo script ao colocar o IP em quarentena; a do meio foi um teste manual da API.
+
+![Avistamentos registrados no MISP](img/misp-avistamento.png)
+
 ### Log da execução
 
 Trecho do `active-responses.log` da execução (horário UTC):
