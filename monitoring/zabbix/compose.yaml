@@ -1,0 +1,67 @@
+# Zabbix 8.0 LTS para métricas e tendência do laboratório.
+# Roda na mesma VM do MISP (4 GB), por isso os limites de memória e o
+# histórico curto. Interface em HTTPS na porta 8443; agentes só em modo
+# ativo (conectam na 10051), então nenhuma porta precisa abrir nos hosts
+# monitorados.
+#
+# Senhas em .env (copie de .env.example; nunca versione o .env real).
+
+name: zabbix
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: zabbix
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    mem_limit: 512m
+    networks: [zbx]
+
+  server:
+    image: zabbix/zabbix-server-pgsql:alpine-8.0-latest
+    restart: unless-stopped
+    depends_on: [postgres]
+    environment:
+      DB_SERVER_HOST: postgres
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: zabbix
+      # Laboratório com poucos hosts: caches pequenos
+      ZBX_CACHESIZE: 32M
+      ZBX_HISTORYCACHESIZE: 16M
+      ZBX_TRENDCACHESIZE: 8M
+      ZBX_VALUECACHESIZE: 32M
+      ZBX_STARTPOLLERS: 2
+    ports:
+      - "10051:10051"
+    mem_limit: 384m
+    networks: [zbx]
+
+  web:
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-8.0-latest
+    restart: unless-stopped
+    depends_on: [server]
+    environment:
+      ZBX_SERVER_HOST: server
+      DB_SERVER_HOST: postgres
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: zabbix
+      PHP_TZ: America/Sao_Paulo
+    ports:
+      - "8443:8443"
+    volumes:
+      # ssl.crt, ssl.key e dhparam.pem (ver README)
+      - ./ssl:/etc/ssl/nginx:ro
+    mem_limit: 256m
+    networks: [zbx]
+
+volumes:
+  pgdata:
+
+networks:
+  zbx:

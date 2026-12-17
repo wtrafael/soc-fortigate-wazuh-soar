@@ -11,6 +11,8 @@ Nenhum token, senha ou URL de webhook real deve entrar no repositório. Os valor
 | Chave do AbuseIPDB | `/var/ossec/etc/abuseipdb.key` | `root:wazuh 640` |
 | Chave da API do MISP | `/var/ossec/etc/misp.key` | `root:wazuh 640` |
 | URL de ping do Healthchecks.io | `/etc/soc-heartbeat.conf` | `root:root 600` |
+| Senha do banco do Zabbix | `/opt/zabbix/.env` | `root:root 600` |
+| Senha do `Admin` e URL do webhook no Zabbix | banco do Zabbix (cadastro do usuário) | acesso pela interface |
 
 Antes de cada commit, vale rodar um scanner como o [gitleaks](https://github.com/gitleaks/gitleaks):
 

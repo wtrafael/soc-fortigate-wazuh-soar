@@ -2,6 +2,17 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [1.1.0] - 2026-12-17
+
+### Adicionado
+
+- Métricas e tendência com Zabbix 8.0 LTS (Docker), na VM do MISP: exportador das métricas do Wazuh sem dar ao agente acesso aos segredos, template com 15 itens e alarmes (descartes, filas, analysisd parado, agentes, lista CTI) e alertas no Slack por webhook de entrada.
+- Runbook com os alarmes do Zabbix.
+
+### Corrigido
+
+- Documentação dos incidentes de disco nas duas VMs e do `needrestart` reiniciando serviços durante instalações.
+
 ## [1.0.0] - 2026-12-17
 
 Primeira versão estável, validada no laboratório com FortiOS 8.0.2 (VM), Wazuh 4.11.2 e MISP 3.0.
@@ -44,4 +55,5 @@ Primeira versão estável, validada no laboratório com FortiOS 8.0.2 (VM), Wazu
 - Runbook de operação com o diagnóstico de cada alerta.
 - Testes unitários dos scripts, validação dos XML e roteiro de cenários de ataque a partir do Kali.
 
+[1.1.0]: https://github.com/wtrafael/soc-fortigate-wazuh-soar/releases/tag/v1.1.0
 [1.0.0]: https://github.com/wtrafael/soc-fortigate-wazuh-soar/releases/tag/v1.0.0

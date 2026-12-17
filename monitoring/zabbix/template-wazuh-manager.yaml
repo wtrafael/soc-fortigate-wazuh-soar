@@ -1,0 +1,323 @@
+zabbix_export:
+  version: '7.0'
+  template_groups:
+    - uuid: 897cb038de05495b86cbca949b67f447
+      name: Templates/Applications
+  templates:
+    - uuid: aaf672655b9446958f0ceedcad482184
+      template: 'Wazuh manager by Zabbix agent active'
+      name: 'Wazuh manager by Zabbix agent active'
+      description: 'Métricas do Wazuh Manager e da automação de quarentena (soc-fortigate-wazuh-soar). Usa o wazuh-metrics.sh e o UserParameter wazuh.metrics.'
+      groups:
+        - name: Templates/Applications
+      items:
+        - uuid: 9c23d4f656144d998ed437cb3b0a704a
+          name: 'Wazuh: métricas (JSON)'
+          type: ZABBIX_ACTIVE
+          key: wazuh.metrics
+          delay: 1m
+          history: 1d
+          value_type: TEXT
+          trends: '0'
+          description: 'Gerado pelo wazuh-metrics.sh a cada minuto. Os demais itens dependem deste.'
+          tags:
+            - tag: component
+              value: wazuh
+          triggers:
+            - uuid: 346ec88b66be4917ab72ba1e32ebc8ac
+              expression: 'nodata(/Wazuh manager by Zabbix agent active/wazuh.metrics,10m)=1'
+              name: 'Wazuh: métricas não chegam há 10 min'
+              priority: AVERAGE
+              description: 'Agente parado, cron do wazuh-metrics.sh parado ou manager fora do ar.'
+        - uuid: 6f8672e51a7d484e935e24b60ccdb008
+          name: 'Wazuh analysisd: eventos recebidos por segundo'
+          type: DEPENDENT
+          key: wazuh.analysisd.eps
+          delay: '0'
+          history: 30d
+          value_type: FLOAT
+          units: 'eps'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.analysisd.events_received'
+            - type: CHANGE_PER_SECOND
+              parameters:
+                - ''
+          master_item:
+            key: wazuh.metrics
+          tags:
+            - tag: component
+              value: wazuh
+        - uuid: 406efec14fb94e678125c0b2d164901b
+          name: 'Wazuh analysisd: eventos processados por segundo'
+          type: DEPENDENT
+          key: wazuh.analysisd.processed_eps
+          delay: '0'
+          history: 30d
+          value_type: FLOAT
+          units: 'eps'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.analysisd.events_processed'
+            - type: CHANGE_PER_SECOND
+              parameters:
+                - ''
+          master_item:
+            key: wazuh.metrics
+          tags:
+            - tag: component
+              value: wazuh
+        - uuid: 99bb40bd94a94bae9ec496e55371f7f0
+          name: 'Wazuh analysisd: eventos descartados por segundo'
+          type: DEPENDENT
+          key: wazuh.analysisd.dropped_eps
+          delay: '0'
+          history: 30d
+          value_type: FLOAT
+          units: 'eps'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.analysisd.events_dropped'
+            - type: CHANGE_PER_SECOND
+              parameters:
+                - ''
+          master_item:
+            key: wazuh.metrics
+          tags:
+            - tag: component
+              value: wazuh
+          triggers:
+            - uuid: 1df12bc5b2f247c1943ac5675ecd982b
+              expression: 'last(/Wazuh manager by Zabbix agent active/wazuh.analysisd.dropped_eps)>0'
+              name: 'Wazuh analysisd descartando eventos'
+              priority: HIGH
+              description: 'A fila do analysisd lotou e eventos estão sendo perdidos sem análise. Ver docs/RUNBOOK.md.'
+        - uuid: f6cc9b50553b4652a8c7c521971546e5
+          name: 'Wazuh analysisd: alertas por segundo'
+          type: DEPENDENT
+          key: wazuh.analysisd.alerts_eps
+          delay: '0'
+          history: 30d
+          value_type: FLOAT
+          units: 'eps'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.analysisd.alerts_written'
+            - type: CHANGE_PER_SECOND
+              parameters:
+                - ''
+          master_item:
+            key: wazuh.metrics
+          tags:
+            - tag: component
+              value: wazuh
+        - uuid: 6ca4ddb6067c4af992b20da623f14112
+          name: 'Wazuh analysisd: uso da fila de eventos'
+          type: DEPENDENT
+          key: wazuh.analysisd.event_queue
+          delay: '0'
+          history: 30d
+          value_type: FLOAT
+          units: '%'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.analysisd.event_queue_usage'
+            - type: MULTIPLIER
+              parameters:
+                - '100'
+          master_item:
+            key: wazuh.metrics
+          tags:
+            - tag: component
+              value: wazuh
+          triggers:
+            - uuid: a91a1694943f41d1a1c94966bea5f246
+              expression: 'min(/Wazuh manager by Zabbix agent active/wazuh.analysisd.event_queue,5m)>70'
+              name: 'Wazuh analysisd: fila de eventos acima de 70% por 5 min'
+              priority: WARNING
+              description: 'O analysisd não está dando conta do volume. Se chegar a 100%, eventos são descartados.'
+        - uuid: ed2404e9af894780990bcb1818eb91b8
+          name: 'Wazuh analysisd: uso da fila de regras'
+          type: DEPENDENT
+          key: wazuh.analysisd.rule_queue
+          delay: '0'
+          history: 30d
+          value_type: FLOAT
+          units: '%'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.analysisd.rule_matching_queue_usage'
+            - type: MULTIPLIER
+              parameters:
+                - '100'
+          master_item:
+            key: wazuh.metrics
+          tags:
+            - tag: component
+              value: wazuh
+        - uuid: 7302f6ff2e8d434baceb9836c0b0811e
+          name: 'Wazuh analysisd: uso da fila de alertas'
+          type: DEPENDENT
+          key: wazuh.analysisd.alerts_queue
+          delay: '0'
+          history: 30d
+          value_type: FLOAT
+          units: '%'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.analysisd.alerts_queue_usage'
+            - type: MULTIPLIER
+              parameters:
+                - '100'
+          master_item:
+            key: wazuh.metrics
+          tags:
+            - tag: component
+              value: wazuh
+        - uuid: 18e0ec23781445dba878c55c99e03321
+          name: 'Wazuh analysisd: idade do arquivo de estado'
+          type: DEPENDENT
+          key: wazuh.analysisd.state_age
+          delay: '0'
+          history: 30d
+          value_type: UNSIGNED
+          units: 's'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.analysisd.state_age'
+          master_item:
+            key: wazuh.metrics
+          tags:
+            - tag: component
+              value: wazuh
+          triggers:
+            - uuid: 601be336acb04485920406b5b0673c31
+              expression: 'last(/Wazuh manager by Zabbix agent active/wazuh.analysisd.state_age)>120'
+              name: 'Wazuh analysisd parado (estado sem atualizar há 2 min)'
+              priority: HIGH
+              description: 'O arquivo de estado é atualizado a cada 5 s; parado significa analysisd caído ou travado.'
+        - uuid: 3add4fc5079743cdaf55ffc33f3759bb
+          name: 'Wazuh remoted: fila'
+          type: DEPENDENT
+          key: wazuh.remoted.queue
+          delay: '0'
+          history: 30d
+          value_type: UNSIGNED
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.remoted.queue_size'
+          master_item:
+            key: wazuh.metrics
+          tags:
+            - tag: component
+              value: wazuh
+        - uuid: e9d384cd22754bd0918acd0c84d93e7b
+          name: 'Wazuh remoted: mensagens descartadas por segundo'
+          type: DEPENDENT
+          key: wazuh.remoted.discarded_eps
+          delay: '0'
+          history: 30d
+          value_type: FLOAT
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.remoted.discarded_count'
+            - type: CHANGE_PER_SECOND
+              parameters:
+                - ''
+          master_item:
+            key: wazuh.metrics
+          tags:
+            - tag: component
+              value: wazuh
+          triggers:
+            - uuid: 973c5467b0704a8eb9bb2da2701f411f
+              expression: 'last(/Wazuh manager by Zabbix agent active/wazuh.remoted.discarded_eps)>0'
+              name: 'Wazuh remoted descartando mensagens dos agentes'
+              priority: HIGH
+              description: 'Mensagens dos agentes perdidas antes da análise.'
+        - uuid: 6d99fc811fe5483bb0c0baeed9f4c802
+          name: 'Wazuh remoted: sessões TCP de agentes'
+          type: DEPENDENT
+          key: wazuh.remoted.tcp_sessions
+          delay: '0'
+          history: 30d
+          value_type: UNSIGNED
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.remoted.tcp_sessions'
+          master_item:
+            key: wazuh.metrics
+          tags:
+            - tag: component
+              value: wazuh
+          triggers:
+            - uuid: 6bdc6abeb52c44feb25008bfe0eae90e
+              expression: 'max(/Wazuh manager by Zabbix agent active/wazuh.remoted.tcp_sessions,10m)=0'
+              name: 'Wazuh: nenhum agente conectado há 10 min'
+              priority: AVERAGE
+              description: 'O agente do servidor web perdeu a conexão com o manager; FIM e logs do Apache não chegam.'
+        - uuid: a87598c3a5b64e178353d0830d172607
+          name: 'Automação: falhas na última hora'
+          type: DEPENDENT
+          key: wazuh.automation.errors_1h
+          delay: '0'
+          history: 30d
+          value_type: UNSIGNED
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.automation.errors_1h'
+          master_item:
+            key: wazuh.metrics
+          tags:
+            - tag: component
+              value: wazuh
+        - uuid: ebd8cd0b944a4916b6db3ee56531b0b4
+          name: 'Automação: quarentenas na última hora'
+          type: DEPENDENT
+          key: wazuh.automation.quarantines_1h
+          delay: '0'
+          history: 30d
+          value_type: UNSIGNED
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.automation.quarantines_1h'
+          master_item:
+            key: wazuh.metrics
+          tags:
+            - tag: component
+              value: wazuh
+        - uuid: bdb6803a4f684e53a23b4014fd2ad200
+          name: 'Lista CTI: entradas'
+          type: DEPENDENT
+          key: wazuh.cti.entries
+          delay: '0'
+          history: 90d
+          value_type: UNSIGNED
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.automation.cti_entries'
+          master_item:
+            key: wazuh.metrics
+          tags:
+            - tag: component
+              value: wazuh
+          triggers:
+            - uuid: 74b53722beb549268cf89bedd1edb798
+              expression: 'last(/Wazuh manager by Zabbix agent active/wazuh.cti.entries)<0.5*last(/Wazuh manager by Zabbix agent active/wazuh.cti.entries,#2) and last(/Wazuh manager by Zabbix agent active/wazuh.cti.entries,#2)>1000'
+              name: 'Lista CTI encolheu mais de 50% de uma coleta para outra'
+              priority: WARNING
+              description: 'Uma fonte pode ter voltado vazia ou o MISP pode ter perdido os feeds. Ver o log do --update-cti.'

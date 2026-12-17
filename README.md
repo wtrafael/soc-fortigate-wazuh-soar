@@ -20,6 +20,8 @@ flowchart LR
     L[(lista CTI)] -.-> M
     P[MISP<br/>rede de gestão] -.->|IPs para a lista CTI| M
     M -.->|avistamentos| P
+    M -.->|métricas| Z[Zabbix<br/>rede de gestão]
+    Z -->|alarmes| S
     M -->|API REST pela rede de gestão| F
     M -->|webhook, dados mascarados| S[Slack]
 ```
@@ -31,6 +33,7 @@ flowchart LR
 | zhost (Ubuntu + Apache) | 192.168.20.100, sem saída para a internet | aplicação alvo, agente Wazuh |
 | Wazuh Manager | 192.168.20.200 (DMZ) + uma interface na rede de gestão | regras, lista CTI, active response, integração Slack |
 | MISP (Docker) | rede de gestão | indicadores de ameaça: alimenta a lista CTI e recebe os avistamentos |
+| Zabbix (Docker, na VM do MISP) | rede de gestão | métricas e tendência do manager e da VM do MISP, alarmes no Slack |
 
 A API do FortiGate é acessada pela rede de gestão, não pela DMZ. Assim a interface da DMZ não precisa aceitar HTTPS administrativo. Na rede de gestão, FortiGate e manager usam **IP fixo**: com DHCP, uma troca de endereço derruba a quarentena sem gerar alerta.
 
@@ -326,6 +329,10 @@ sudo ./tests/run-scenarios.sh 192.168.20.100 eth0
 
 Os resultados da validação e os problemas encontrados no caminho estão em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md#validação).
 
+## Métricas (Zabbix)
+
+O heartbeat diz se o manager está de pé; o Zabbix mostra a tendência: disco, memória, eventos por segundo, uso das filas do Wazuh, descartes, agentes conectados, falhas da automação e tamanho da lista CTI. Os alarmes vão para o mesmo canal do Slack. Instalação e desenho em [`monitoring/zabbix/`](monitoring/zabbix/README.md).
+
 ## Operação
 
 O [`docs/RUNBOOK.md`](docs/RUNBOOK.md) diz o que fazer quando cada alerta chega: o que significa, como confirmar e como resolver, incluindo falso positivo na quarentena, cada tipo de falha da automação (100581), fila do agente cheia (203), disco cheio e heartbeat em "down". Os casos que aconteceram no laboratório estão marcados.
@@ -345,7 +352,7 @@ O histórico de versões está no [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Roadmap
 
-- Métricas e tendência (Zabbix ou Prometheus): disco, fila do analysisd e eventos por segundo ao longo do tempo, para ver o problema chegando antes do heartbeat acusar.
+- Criptografia PSK entre os agentes e o servidor do Zabbix.
 
 Outras ideias para um ambiente de produção estão em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md#o-que-mudaria-em-produção).
 
@@ -364,6 +371,7 @@ wazuh-manager/
   integrations/       integração Slack
   ossec.conf          trechos para o ossec.conf do manager
 wazuh-agent/          configuração do agente no servidor web
+monitoring/zabbix/    métricas: compose do Zabbix, exportador do Wazuh, template e alerta no Slack
 docs/                 arquitetura, validação, LGPD e runbook de operação
 tests/                testes dos scripts, validação dos XML e roteiro de ataque
 .github/workflows/    CI: testes, XML e varredura de segredos

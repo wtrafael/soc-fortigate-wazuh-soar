@@ -1,0 +1,87 @@
+# Métricas e tendência com Zabbix
+
+O heartbeat avisa quando algo já quebrou. O Zabbix guarda a série histórica, para mostrar o problema chegando: disco subindo dia a dia, fila do analysisd crescendo, eventos descartados. No laboratório, ele roda em Docker na mesma VM do MISP e monitora essa VM e o Wazuh Manager.
+
+| Arquivo | Onde vai |
+|---|---|
+| [`compose.yaml`](compose.yaml), [`.env.example`](.env.example) | VM do Zabbix, em `/opt/zabbix` |
+| [`wazuh-metrics.sh`](wazuh-metrics.sh) | manager, em `/usr/local/sbin` (cron a cada minuto) |
+| [`zabbix_agent2-wazuh.conf`](zabbix_agent2-wazuh.conf) | manager, em `/etc/zabbix/zabbix_agent2.d/wazuh.conf` |
+| [`template-wazuh-manager.yaml`](template-wazuh-manager.yaml) | importado na interface (*Data collection → Templates*) |
+| [`mediatype-slack-webhook.yaml`](mediatype-slack-webhook.yaml) | importado na interface (*Alerts → Media types*) |
+
+## Desenho
+
+- **Zabbix 8.0 LTS** com PostgreSQL, em três containers com limite de memória (cerca de 1,1 GB no total), para caber ao lado do MISP numa VM de 4 GB.
+- **Agentes só ativos.** Os agentes conectam no servidor (porta 10051); nenhuma porta nova precisa ser aberta nos hosts monitorados.
+- **Métricas do Wazuh por arquivo intermediário.** Os arquivos de estado do Wazuh (`wazuh-analysisd.state`, `wazuh-remoted.state`) só são legíveis pelo grupo `wazuh`. Pôr o usuário `zabbix` nesse grupo daria a ele leitura do token do FortiGate e das chaves do MISP e do AbuseIPDB. Em vez disso, o `wazuh-metrics.sh` roda como root e grava só números em `/var/lib/wazuh-metrics/metrics.json`, que o agente lê.
+- **Contadores viram taxa.** Os arquivos de estado acumulam desde a subida do daemon; o template calcula eventos por segundo. Depois de um reinício, a primeira diferença negativa é descartada.
+- **Alertas no mesmo canal do Slack**, por webhook de entrada (e não pela mídia nativa, que pede token de bot). A URL fica só no cadastro do usuário no Zabbix.
+
+## Instalação
+
+**Servidor (VM do MISP ou outra):**
+
+```bash
+sudo mkdir -p /opt/zabbix/ssl && cd /opt/zabbix
+sudo cp <repo>/monitoring/zabbix/compose.yaml .
+sudo bash -c 'umask 077; printf "POSTGRES_PASSWORD=%s\n" "$(openssl rand -base64 24 | tr -d "/+=")" > .env'
+
+# HTTPS: certificado com o IP da VM no SAN. A interface roda com GID 1995.
+sudo cp server.crt ssl/ssl.crt && sudo cp server.key ssl/ssl.key
+sudo chgrp 1995 ssl/ssl.key && sudo chmod 640 ssl/ssl.key
+sudo openssl dhparam -out ssl/dhparam.pem 2048
+
+sudo docker compose up -d
+```
+
+Interface em `https://<IP>:8443`, login inicial `Admin` / `zabbix`: troque a senha no primeiro acesso.
+
+**Agente no Wazuh Manager:**
+
+```bash
+wget https://repo.zabbix.com/zabbix/8.0/release/ubuntu/pool/main/z/zabbix-release/zabbix-release_latest_8.0+ubuntu24.04_all.deb
+sudo dpkg -i zabbix-release_latest_8.0+ubuntu24.04_all.deb && sudo apt-get update && sudo apt-get install -y zabbix-agent2
+
+sudo install -o root -g root -m 755 monitoring/zabbix/wazuh-metrics.sh /usr/local/sbin/
+sudo install -m 644 monitoring/zabbix/zabbix_agent2-wazuh.conf /etc/zabbix/zabbix_agent2.d/wazuh.conf
+echo '* * * * * root /usr/local/sbin/wazuh-metrics.sh' | sudo tee /etc/cron.d/wazuh-metrics
+
+sudo sed -i 's/^Server=.*/Server=IP_DO_ZABBIX/; s/^ServerActive=.*/ServerActive=IP_DO_ZABBIX/; s/^Hostname=.*/Hostname=wazuh-manager/' /etc/zabbix/zabbix_agent2.conf
+sudo systemctl enable --now zabbix-agent2
+```
+
+Na VM do próprio servidor, o agente usa `ServerActive=127.0.0.1` e `Server=127.0.0.1,172.16.0.0/12` (a faixa da rede do Docker).
+
+**Na interface:**
+
+1. Importe o template e o tipo de mídia.
+2. Crie os hosts com o mesmo nome do `Hostname` dos agentes: `wazuh-manager` com *Linux by Zabbix agent active* e *Wazuh manager by Zabbix agent active*; os outros só com o template do Linux. Desabilite o host padrão *Zabbix server*.
+3. No usuário que recebe os alertas: mídia *Slack (webhook de entrada)*, com a URL do webhook em *Send to* e severidade a partir de *Warning*.
+4. Ação de trigger com severidade ≥ *Warning*, enviando para esse usuário, com aviso de resolução.
+
+Antes de instalar pacotes em VMs com serviços críticos, configure o `needrestart` para só listar o que precisa reiniciar:
+
+```bash
+echo "\$nrconf{restart} = 'l';" | sudo tee /etc/needrestart/conf.d/90-somente-listar.conf
+```
+
+## O que o template mede
+
+| Item | Alarme |
+|---|---|
+| eventos recebidos, processados e alertas por segundo | - |
+| eventos descartados pelo analysisd | qualquer descarte (alta) |
+| mensagens descartadas pelo remoted | qualquer descarte (alta) |
+| uso das filas de eventos, regras e alertas | fila de eventos > 70% por 5 min (aviso) |
+| idade do arquivo de estado do analysisd | > 2 min: analysisd parado (alta) |
+| sessões TCP de agentes | nenhuma por 10 min (média) |
+| falhas e quarentenas da automação na última hora | - |
+| entradas da lista CTI | queda de mais de 50% entre coletas (aviso) |
+| chegada das métricas | 10 min sem dados (média) |
+
+Disco, memória, CPU e rede vêm do template oficial do Linux. Os itens de espaço por partição aparecem na primeira hora, depois da descoberta automática.
+
+## Próximo passo recomendado
+
+Os agentes estão sem criptografia (*Agent encryption: None*). As métricas não têm dado sensível, mas qualquer máquina da rede de gestão poderia se passar por um host e mandar números falsos. Em produção, use PSK por host (`TLSConnect=psk`, `TLSAccept=psk`, `TLSPSKIdentity`, `TLSPSKFile`) e configure a mesma chave na aba *Encryption* do host.

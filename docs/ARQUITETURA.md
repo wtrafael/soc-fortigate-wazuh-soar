@@ -109,6 +109,15 @@ Algumas escolhas:
 - **O MISP nunca bloqueia a quarentena.** O bloqueio no FortiGate acontece antes da chamada ao MISP, e o avistamento tem timeout curto.
 - **Menor privilégio.** Usuário `User` numa organização própria, chave restrita ao IP do manager e com expiração.
 
+### Métricas com Zabbix, sem abrir os segredos
+
+O heartbeat responde "está de pé?"; faltava "está piorando?". O disco do manager chegou a 99% sem que nada mostrasse a subida nos dias anteriores. O Zabbix guarda a série e alarma antes do limite.
+
+- **Zabbix e não Prometheus:** um servidor só com interface, alarmes e histórico, numa VM já existente; o Prometheus pediria exporters, Grafana e Alertmanager.
+- **Arquivo intermediário em vez de grupo `wazuh`:** o agente do Zabbix lê um JSON só com números, gerado por um script root. Dar ao usuário `zabbix` o grupo `wazuh` seria simples, mas abriria o token do FortiGate e as chaves do MISP e do AbuseIPDB a mais um processo.
+- **Agentes ativos:** nenhuma porta nova nos hosts monitorados.
+- **Webhook de entrada no Slack:** o mesmo mecanismo do Wazuh, sem token de bot, com a URL fora do repositório e validada pelo script do tipo de mídia.
+
 ### Allowlist e validação do IP
 
 Antes de chamar a API, o script:
@@ -160,6 +169,8 @@ Executada em 15/12/2026 com `tests/run-scenarios.sh`, a partir do Kali, cada cen
 | MISP como fonte da CTI | MISP 3.0 com Feodo Tracker e blocklist.de | 100550 | 25.458 IPv4 públicos lidos em 3 páginas; lista com 39.414 entradas (24.420 do MISP após filtros e deduplicação) |
 | Avistamento no MISP | .124 (indicador de teste) e .125 | 100583 | `.124` em quarentena e avistamento registrado no indicador, com alerta 100583; `.125`, fora do MISP, em quarentena e só uma linha de log |
 | MISP recusando escrita | chave *read only* | 100581 | quarentena feita normalmente; falha do avistamento registrada como erro |
+| Métricas no Zabbix | manager e VM do MISP | - | 15 itens do Wazuh coletando (eventos por segundo, filas, descartes, sessões de agentes, falhas da automação, lista CTI) além do template do Linux |
+| Alarme do Zabbix no Slack | agente da VM do MISP parado | - | "Active checks are not available" (alta) cerca de 7 min depois do `stop`, entregue no canal do Slack |
 | Disco do manager cheio (incidente real) | manager | 100581, 203 | heartbeat apontou `/` e `/var` em 99% e o Healthchecks.io avisou no Slack; causa encontrada e disco de volta a 30% |
 
 ### Capturas
@@ -282,11 +293,17 @@ A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou 
 
 **Disco do manager em 99%.** No dia seguinte à integração com o MISP, o Slack passou a receber avisos seguidos. Não eram da CTI: eram 52 alertas da regra padrão 203 (*Agent event queue is full*), do agente do servidor web, e os avisos do heartbeat dizendo `disco / em 99%`. A fila do agente lotava porque o manager, sem disco, não dava conta dos eventos; o 203 era sintoma. O `du` mostrou 25 GB em `/var/ossec/queue`: 14 GB da base de CVEs do módulo de detecção de vulnerabilidades e 11 GB de temporários em `vd_updater/tmp`. O módulo vem ligado por padrão e atualiza a base de hora em hora; os vários reinícios daquele dia (testes e `--update-cti`) interromperam atualizações no meio, e cada tentativa deixou os arquivos baixados para trás. Como o projeto não usa esse módulo, ele foi desligado no laboratório e as duas pastas apagadas com o Wazuh parado; o disco voltou a 30%. O caso valida o heartbeat: foi ele que apontou a causa, e os logs e alertas do Wazuh não tinham nada a ver com o disco.
 
+**Disco da VM do MISP: metade do disco sem uso.** Ao subir o Zabbix, o PostgreSQL entrou em loop com `No space left on device`. O disco virtual tinha 38 GB, mas o instalador do Ubuntu Server criou o volume lógico com 19 GB e deixou o resto livre no LVM (`vgs` mostrava `VFree 19,00g`). Resolvido com `lvextend -r -l +100%FREE`, com a VM ligada e sem perda de dados; o disco foi de 100% para 51%. O MISP, que grava no mesmo disco, estava a poucos MB de travar.
+
+**`apt` reiniciando o indexer.** Ao instalar o agente do Zabbix no manager, o `needrestart` do Ubuntu reiniciou o `wazuh-indexer` sem perguntar, e o heartbeat registrou `serviço wazuh-indexer: activating`. O alerta era verdadeiro; a causa, a instalação. O `needrestart` passou a só listar os serviços, nas duas VMs.
+
+**Alarme do Zabbix sem chegar ao Slack.** O botão de teste do tipo de mídia funcionou, mas o alarme real falhou com `URL do webhook inválida no campo Send to`. O teste usa a URL digitada no formulário; o envio real usa a mídia do usuário, onde a URL tinha sido colada com erro. A validação no script do tipo de mídia apontou a causa na hora, em vez de um HTTP 404 genérico do Slack.
+
 **Relógio do FortiGate.** A VM estava com fuso do Pacífico e, depois de suspensa, com a data do dia anterior. Os logs chegavam ao Wazuh com horário inconsistente. Fuso e NTP agora fazem parte da configuração.
 
 ## O que mudaria em produção
 
-- Monitoramento de métricas e tendência (Zabbix ou Prometheus), além do heartbeat: crescimento do indexer, fila do analysisd, eventos por segundo.
+- Zabbix em VM própria, com PSK entre agentes e servidor e certificado de CA interna; monitoramento também do FortiGate (SNMP ou API) e do servidor web.
 - Disco dimensionado para a detecção de vulnerabilidades (a base passa de 10 GB), com o módulo ligado e os reinícios do `--update-cti` fora da janela de atualização da base.
 - MISP com certificado de uma CA interna, backup do banco e, se a equipe participar de uma comunidade, um *sharing group* para publicar de forma revisada os IPs que mais aparecem nas quarentenas.
 - Alertas de nível 14+ abrindo chamado automaticamente, além do Slack.

@@ -174,6 +174,24 @@ sudo tail -5 /var/ossec/logs/integrations.log
 3. Desligue o *autoalert* dos usuários e, se possível, o envio de e-mail da instância.
 4. Confira se a lista CTI não inchou: o `--update-cti` seguinte registra o número de entradas por fonte.
 
+## Alarmes do Zabbix
+
+Chegam no mesmo canal do Slack, com o prefixo `Zabbix` e a severidade. Os do Wazuh vêm do template [`monitoring/zabbix`](../monitoring/zabbix/README.md).
+
+| Alarme | O que fazer |
+|---|---|
+| Wazuh analysisd descartando eventos | Eventos estão sendo perdidos. Veja primeiro o disco e a fila de eventos; depois, qual agente ou log aumentou o volume (o mesmo caminho do alerta 203). |
+| Wazuh remoted descartando mensagens | Igual ao anterior, mas na recepção: o manager não aguenta o que os agentes mandam. |
+| Fila de eventos acima de 70% | Ainda sem perda. Veja os gráficos de eventos por segundo: pico pontual (ataque, reinício de agente) ou crescimento contínuo. |
+| Wazuh analysisd parado | `wazuh-control status` e `tail /var/ossec/logs/ossec.log`. Se o heartbeat também acusou, é o manager inteiro. |
+| Nenhum agente conectado | O servidor web perdeu o manager: FIM e logs do Apache não chegam. `systemctl status wazuh-agent` no servidor web. |
+| Lista CTI encolheu mais de 50% | Veja a última linha `cti:` do `active-responses.log`: qual fonte caiu. Se foi o MISP, veja os feeds dele. |
+| Métricas não chegam | Agente do Zabbix ou cron do `wazuh-metrics.sh` parados no manager. |
+| Active checks are not available | O agente do host parou de falar com o Zabbix: host desligado, agente parado ou rede. |
+| Espaço em disco (template do Linux) | Ver a seção "Disco cheio". Na VM do MISP, confira com `vgs` se sobrou espaço livre no LVM **(caso real)**. |
+
+Um alarme que não chega ao Slack aparece com ícone vermelho na coluna *Actions* do problema; o motivo está em *Reports → Action log* **(caso real)**.
+
 ## Manutenção periódica
 
 | Quando | O quê |

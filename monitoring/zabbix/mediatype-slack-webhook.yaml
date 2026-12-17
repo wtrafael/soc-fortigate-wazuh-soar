@@ -1,0 +1,46 @@
+zabbix_export:
+  version: '7.0'
+  media_types:
+    - name: 'Slack (webhook de entrada)'
+      type: WEBHOOK
+      parameters:
+        - name: message
+          value: '{ALERT.MESSAGE}'
+        - name: subject
+          value: '{ALERT.SUBJECT}'
+        - name: url
+          value: '{ALERT.SENDTO}'
+      timeout: 10s
+      script: |
+        // Envia o alerta para um webhook de entrada do Slack.
+        // A URL do webhook fica no campo "Send to" da mídia do usuário,
+        // fora do repositório; ela é um segredo.
+        var p = JSON.parse(value);
+        if (!/^https:\/\/hooks\.slack\.com\//.test(p.url)) {
+            throw 'URL do webhook inválida no campo Send to';
+        }
+        var req = new HttpRequest();
+        req.addHeader('Content-Type: application/json');
+        var body = JSON.stringify({text: '*' + p.subject + '*\n' + p.message});
+        var resp = req.post(p.url, body);
+        if (req.getStatus() !== 200) {
+            throw 'Slack respondeu HTTP ' + req.getStatus() + ': ' + resp;
+        }
+        return 'OK';
+      description: 'Alertas do Zabbix no mesmo canal do Wazuh, por webhook de entrada. Só envia nome do host, alarme, severidade e valor do item.'
+      message_templates:
+        - event_source: TRIGGERS
+          operation_mode: PROBLEM
+          subject: 'Zabbix {EVENT.SEVERITY}: {EVENT.NAME}'
+          message: |
+            Host: {HOST.NAME}
+            Início: {EVENT.DATE} {EVENT.TIME}
+            Valor: {ITEM.LASTVALUE1}
+            Evento: {EVENT.ID}
+        - event_source: TRIGGERS
+          operation_mode: RECOVERY
+          subject: 'Zabbix resolvido: {EVENT.NAME}'
+          message: |
+            Host: {HOST.NAME}
+            Resolvido em {EVENT.RECOVERY.DATE} {EVENT.RECOVERY.TIME} (duração {EVENT.DURATION})
+            Evento: {EVENT.ID}
