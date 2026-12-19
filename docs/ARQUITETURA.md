@@ -126,6 +126,10 @@ O backup carrega todos os segredos do projeto: token do FortiGate, chaves do MIS
 - **Puxar em vez de empurrar.** A máquina dos backups busca os arquivos; as VMs não guardam credencial de nenhum destino.
 - **Alertas indexados fora.** O histórico do indexer tem retenção própria e, no laboratório, pode ser perdido numa reconstrução; em produção, entram snapshots do OpenSearch.
 
+### Acesso às VMs só por chave, e uma chave que só lê
+
+O login por senha no SSH foi desligado nas VMs (`PasswordAuthentication no`, num arquivo `00-` para vencer o `50-cloud-init.conf` do Ubuntu). A chave de administração tem frase-senha e fica no agente do SSH do Windows. A tarefa que puxa os backups usa outra chave, sem frase-senha, mas limitada no servidor: só a partir do IP da máquina dos backups, sem shell (`restrict`) e presa a um `sftp-server -R`, que lê e não escreve. Roubar essa chave dá acesso de leitura ao que o usuário já lê, e nada além.
+
 ### Allowlist e validação do IP
 
 Antes de chamar a API, o script:
@@ -181,6 +185,10 @@ Executada em 15/12/2026 com `tests/run-scenarios.sh`, a partir do Kali, cada cen
 | PSK nos agentes do Zabbix | manager e VM do MISP | - | coluna *Agent encryption* com PSK nos dois hosts, coleta sem interrupção na troca e conexão sem criptografia desabilitada |
 | Alarme do Zabbix no Slack | agente da VM do MISP parado | - | "Active checks are not available" (alta) cerca de 7 min depois do `stop`, entregue no canal do Slack |
 | Backup das VMs | manager e VM do MISP | - | arquivos cifrados de 1 MB (manager, 173 itens) e 150 MB (MISP e Zabbix, 43 itens), puxados para o Windows e decifrados com a chave privada |
+| SSH só por chave | manager e VM do MISP | - | login com senha recusado (`Permission denied (publickey)`); chave de administração funcionando |
+| Chave de backup restrita | `from=`, `restrict`, `sftp-server -R` | - | sem shell (nada impresso para `hostname`), `mkdir` recusado, download dos backups funcionando |
+| Backup do FortiGate | API REST com usuário próprio | - | `fortigate.conf` (cifrado pelo FortiGate) no backup do manager, papel `manager fortigate` |
+| Backup puxado pelo Agendador | tarefa diária no Windows | - | execução registrada no log pela tarefa, com os dois hosts verificados |
 | Restauração de arquivo do manager | `local_rules.xml` decifrado no Windows | - | SHA-256 igual ao do arquivo em produção no manager |
 | Restauração do banco do MISP | dump importado num MariaDB temporário | - | 1.197 eventos e 281.373 atributos, iguais à instância real; importação em 1 min 30 s |
 | Disco do manager cheio (incidente real) | manager | 100581, 203 | heartbeat apontou `/` e `/var` em 99% e o Healthchecks.io avisou no Slack; causa encontrada e disco de volta a 30% |
@@ -316,6 +324,16 @@ A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou 
 **Aviso de resolução não enviado.** O alarme chegava ao Slack, mas o "resolvido" não. A ação não tinha nada em *Recovery operations*: o botão *Add* dessa seção é separado do das operações normais e fica fácil de esquecer.
 
 **Lista de hosts virando um texto só no PowerShell.** O `Get-SocBackup.ps1` chamado com `powershell -File ... -Hosts 'a','b'` recebeu `a,b` como um único host, e o `scp` tentou conectar em `usuario@IP1,usuario@IP2`. Com `-File`, o PowerShell não interpreta a lista. O script passou a separar por vírgula de qualquer forma, o que também cobre o Agendador de Tarefas.
+
+**Backup do FortiGate: leitura não basta, e sem senha não sai.** Com um perfil só com `cfg read`, a API respondeu 403. Com `cfg read-write`, respondeu HTTP 200, mas com `config_backup_protection_required` no corpo: o FortiOS 8.0 só exporta a configuração com senha. A primeira tentativa com senha deu 400 porque o `scope` estava ao mesmo tempo na URL e no corpo; com a senha só no corpo, o backup veio. Não existe permissão "só exportar", então o token tem escrita de configuração: compensado com `trusthost` no IP do manager e arquivo `root 600`.
+
+**Token novo colado no chat.** Ao gerar o token do usuário de backup, a saída do `generate-key` foi copiada inteira para uma conversa. O token foi gerado de novo na hora, e um teste com o antigo confirmou HTTP 401.
+
+**Chave de backup "aceita" e recusada.** O `ssh -v` mostrava `Server accepts key` e, em seguida, `Permission denied`; o servidor registrava só `Connection reset [preauth]`. A chave tinha frase-senha, e com `BatchMode=yes` o cliente desiste sem assinar. O `ssh-keygen -p` interativo não removeu a frase na primeira tentativa; com `-N ""` pelo `cmd`, removeu. Diagnóstico rápido: `ssh-keygen -y -f <chave>` não pode pedir senha.
+
+**Tarefa agendada que "termina com 0" e não roda.** A tarefa ficava com *LastTaskResult* `0`, sem log e sem arquivos novos, nem mesmo com uma ação mínima de `cmd /c echo`. O histórico do Agendador (desligado por padrão) mostrou o evento 325: tarefa na fila. O notebook estava na bateria, e o `New-ScheduledTaskSettingsSet` cria tarefas com `DisallowStartIfOnBatteries` ligado. Antes de achar isso, a suspeita caiu nas aspas do `-Command`; a troca para `-File` com log próprio ficou, porque é mais robusta de qualquer forma.
+
+**`^M` no `authorized_keys`.** A chave copiada pelo pipe do PowerShell entrou com fim de linha do Windows. O `sshd` aceitou mesmo assim, mas o arquivo foi limpo com `sed -i 's/\r$//'`.
 
 **Relógio do FortiGate.** A VM estava com fuso do Pacífico e, depois de suspensa, com a data do dia anterior. Os logs chegavam ao Wazuh com horário inconsistente. Fuso e NTP agora fazem parte da configuração.
 

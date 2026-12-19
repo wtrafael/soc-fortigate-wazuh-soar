@@ -5,6 +5,8 @@
 #   - Wazuh Manager (/var/ossec): configuração, regras, decoders, listas,
 #     scripts, estado da quarentena, certificados e configs do rsyslog,
 #     indexer, filebeat, dashboard e agente do Zabbix.
+#   - FortiGate, a partir do manager (com /etc/soc-backup/fgt-backup.token):
+#     configuração completa pela API, já cifrada pelo próprio FortiGate.
 #   - VM do MISP/Zabbix (/opt/misp-docker, /opt/zabbix): dump do banco do
 #     MISP e do Zabbix, .env, compose e certificados.
 #
@@ -70,6 +72,33 @@ if [ -d /var/ossec/etc ]; then
       /etc/wazuh-indexer/opensearch.yml /etc/wazuh-indexer/certs \
       /etc/filebeat/filebeat.yml /etc/filebeat/certs \
       /etc/wazuh-dashboard/opensearch_dashboards.yml /etc/wazuh-dashboard/certs
+fi
+
+# Configuração do FortiGate, se houver token de backup. O FortiOS 8.0 só
+# exporta com senha (config_backup_protection_required): o arquivo já vem
+# cifrado pelo FortiGate, e a senha entra no backup para a restauração.
+FGT_TOKEN_FILE=/etc/soc-backup/fgt-backup.token
+FGT_PASS_FILE=/etc/soc-backup/fgt-backup.pass
+FGT_CONF=/var/ossec/etc/fortigate-quarantine.conf
+if [ -r "$FGT_TOKEN_FILE" ] && [ -r "$FGT_PASS_FILE" ] && [ -r "$FGT_CONF" ]; then
+  papel="${papel}fortigate "
+  fgt_url=$(sed -n 's/^FGT_URL=//p' "$FGT_CONF" | head -1)
+  fgt_ca=$(sed -n 's/^CA_FILE=//p' "$FGT_CONF" | head -1)
+  python3 -c 'import json,sys; print(json.dumps({"password": open(sys.argv[1]).read().strip()}))' \
+    "$FGT_PASS_FILE" > "$WORK/fgt-body.json"
+  # Token por arquivo de cabeçalho: não aparece na lista de processos
+  printf 'Authorization: Bearer %s\n' "$(cat "$FGT_TOKEN_FILE")" > "$WORK/fgt-header"
+  code=$(curl -sS -X POST --max-time 60 ${fgt_ca:+--cacert "$fgt_ca"} \
+    -H @"$WORK/fgt-header" -H 'Content-Type: application/json' --data @"$WORK/fgt-body.json" \
+    -o "$WORK/dados/fortigate.conf" -w '%{http_code}' \
+    "$fgt_url/api/v2/monitor/system/config/backup?scope=global") || fail "FortiGate inacessível"
+  rm -f "$WORK/fgt-body.json" "$WORK/fgt-header"
+  [ "$code" = 200 ] || fail "FortiGate respondeu HTTP $code ao backup"
+  # Uma resposta de erro vem em JSON e pequena; o backup cifrado, não
+  if [ "$(head -c 1 "$WORK/dados/fortigate.conf")" = "{" ] || [ "$(wc -c < "$WORK/dados/fortigate.conf")" -lt 1024 ]; then
+    fail "FortiGate devolveu erro em vez da configuração: $(head -c 120 "$WORK/dados/fortigate.conf" | tr -cd '[:print:]')"
+  fi
+  add "$FGT_PASS_FILE"
 fi
 
 if [ -d /opt/misp-docker ]; then

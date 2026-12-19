@@ -2,6 +2,17 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [Não lançado]
+
+### Adicionado
+
+- Backup da configuração do FortiGate pela API, com usuário próprio, dentro do backup cifrado do manager.
+- Tarefa agendada no Windows para puxar e verificar os backups, com log próprio.
+
+### Segurança
+
+- SSH das VMs só por chave; chave de backup restrita a sftp somente leitura a partir de um IP.
+
 ## [1.2.0] - 2026-12-17
 
 ### Adicionado

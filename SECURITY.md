@@ -13,6 +13,10 @@ Nenhum token, senha ou URL de webhook real deve entrar no repositório. Os valor
 | URL de ping do Healthchecks.io | `/etc/soc-heartbeat.conf` | `root:root 600` |
 | Senha do banco do Zabbix | `/opt/zabbix/.env` | `root:root 600` |
 | Chave privada do backup | só no cofre e na máquina dos backups | nunca nas VMs |
+| Token da API de backup do FortiGate | `/etc/soc-backup/fgt-backup.token` (manager) | `root:root 600` |
+| Senha do backup do FortiGate | `/etc/soc-backup/fgt-backup.pass` (manager) e cofre | `root:root 600` |
+| Chave SSH de administração | máquina do administrador, com frase-senha | agente do SSH |
+| Chave SSH de backup | máquina dos backups, sem frase-senha | restrita no servidor a sftp somente leitura, a partir de um IP |
 | Chave PSK do agente do Zabbix | `/etc/zabbix/zabbix_agent2.psk` (cada host) | `zabbix:zabbix 400` |
 | Senha do `Admin` e URL do webhook no Zabbix | banco do Zabbix (parâmetro `url` do tipo de mídia) | só Super admin |
 
