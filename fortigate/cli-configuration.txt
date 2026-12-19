@@ -179,6 +179,33 @@ end
 # Gera o token (aparece uma única vez; guarde direto no arquivo de config do Wazuh)
 # execute api-user generate-key wazuh-soar
 
+# Usuário separado só para o backup da configuração (backup/soc-backup.sh).
+# Leitura de configuração não basta: o FortiOS responde 403 ao backup com
+# "cfg read". Com "cfg read-write" ele aceita, mas o FortiOS 8.0 só exporta
+# com senha (config_backup_protection_required). O token fica restrito ao IP
+# do manager e guardado fora do grupo wazuh. Sem VDOMs, não use "set vdom".
+config system accprofile
+    edit "soc-backup-cfg"
+        set sysgrp custom
+        config sysgrp-permission
+            set cfg read-write
+        end
+    next
+end
+
+config system api-user
+    edit "soc-backup"
+        set accprofile "soc-backup-cfg"
+        config trusthost
+            edit 1
+                set ipv4-trusthost 192.0.2.135 255.255.255.255
+            next
+        end
+    next
+end
+
+# execute api-user generate-key soc-backup
+
 # ---------------------------------------------------------------------------
 # 6. Envio de logs para o Wazuh Manager, com TLS
 #    O Wazuh não recebe syslog com TLS; quem recebe é o rsyslog no manager

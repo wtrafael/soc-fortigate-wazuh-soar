@@ -339,7 +339,7 @@ O heartbeat diz se o manager está de pé; o Zabbix mostra a tendência: disco, 
 
 ## Backup e restauração
 
-Backup diário de cada VM, cifrado para uma chave pública com `openssl cms`: as VMs cifram, mas só a chave privada, guardada fora delas, abre o arquivo. Entram a configuração e o estado do manager e os bancos do MISP e do Zabbix. Uma máquina externa puxa os arquivos por `scp` e verifica se abrem; o Zabbix alarma se o backup atrasar ou encolher. A restauração do banco do MISP foi testada num MariaDB temporário. Detalhes em [`backup/`](backup/README.md).
+Backup diário de cada VM, cifrado para uma chave pública com `openssl cms`: as VMs cifram, mas só a chave privada, guardada fora delas, abre o arquivo. Entram a configuração do FortiGate (pela API), a configuração e o estado do manager e os bancos do MISP e do Zabbix. Uma tarefa agendada numa máquina externa puxa os arquivos com uma chave SSH que só lê e verifica se abrem; o Zabbix alarma se o backup atrasar ou encolher. As VMs aceitam SSH só por chave. A restauração do banco do MISP foi testada num MariaDB temporário. Detalhes em [`backup/`](backup/README.md).
 
 ## Operação
 

@@ -9,11 +9,20 @@
   pasta temporária, lista o conteúdo e confere o MANIFESTO.txt, sem deixar nada
   decifrado no disco.
 
-  Precisa do cliente OpenSSH do Windows (scp). Para -Verificar, do openssl.exe
-  que vem com o Git for Windows.
+  Usa o sftp do cliente OpenSSH do Windows, em modo não interativo. Com
+  -Identidade, usa uma chave própria para backup; no servidor, essa chave pode
+  ser restrita a sftp somente leitura (ver backup/README.md). Para -Verificar,
+  precisa do openssl.exe que vem com o Git for Windows.
 
 .EXAMPLE
   .\Get-SocBackup.ps1 -Hosts 'usuario@IP_DO_MANAGER','usuario@IP_DO_MISP'
+
+.EXAMPLE
+  .\Get-SocBackup.ps1 -Hosts 'usuario@IP_DO_MANAGER','usuario@IP_DO_MISP' -Identidade "$env:USERPROFILE\.ssh\soc-backup-pull"
+
+.EXAMPLE
+  # Agendador de Tarefas
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File Get-SocBackup.ps1 -Hosts usuario@IP1,usuario@IP2 -Identidade C:\...\soc-backup-pull -Log C:\...\get-socbackup.log
 
 .EXAMPLE
   .\Get-SocBackup.ps1 -Hosts 'usuario@IP_DO_MANAGER' -Verificar -Chave "$env:USERPROFILE\Documents\soc-backups\chave\backup-key.pem"
@@ -25,10 +34,16 @@ param(
     [int] $ManterDias = 30,
     [switch] $Verificar,
     [string] $Chave,
-    [string] $OpenSsl = 'C:\Program Files\Git\usr\bin\openssl.exe'
+    [string] $OpenSsl = 'C:\Program Files\Git\usr\bin\openssl.exe',
+    [string] $Identidade,
+    [string] $Log
 )
 
 $ErrorActionPreference = 'Stop'
+# Para o Agendador de Tarefas: use -File e -Log (redirecionar com *>> dentro de
+# -Command é frágil). O código de saída 1 aparece como LastTaskResult.
+if ($Log) { Start-Transcript -Path $Log -Append | Out-Null }
+try {
 # "powershell -File" entrega a lista como um texto só ("a,b"): separa de novo
 $Hosts = $Hosts | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }
 $hoje = Get-Date -Format 'yyyy-MM-dd'
@@ -44,12 +59,19 @@ $falhas = 0
 foreach ($h in $Hosts) {
     $nome = ($h -split '@')[-1]
     Write-Host "== $h"
-    $remoto = "${h}:/var/backups/soc/*-latest.tar.gz.p7m"
     $tmp = Join-Path $pasta "_baixando-$nome"
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
-    & scp -q $remoto $tmp
-    if ($LASTEXITCODE -ne 0) { Write-Warning "scp falhou para $h"; $falhas++; continue }
+    # sftp em lote: funciona com a chave restrita a sftp-server -R
+    $lote = Join-Path $tmp 'lote.sftp'
+    # O sftp trata "\" entre aspas como escape: usa barras normais no caminho local
+    $tmpSftp = $tmp -replace '\\', '/'
+    Set-Content -Encoding ascii -Path $lote -Value @("lcd `"$tmpSftp`"", 'get /var/backups/soc/*-latest.tar.gz.p7m')
+    $opcoes = @('-q', '-b', $lote, '-o', 'BatchMode=yes')
+    if ($Identidade) { $opcoes += @('-i', $Identidade, '-o', 'IdentitiesOnly=yes') }
+    & sftp @opcoes $h
+    Remove-Item $lote
+    if ($LASTEXITCODE -ne 0) { Write-Warning "sftp falhou para $h"; $falhas++; continue }
 
     foreach ($f in Get-ChildItem $tmp -Filter '*-latest.tar.gz.p7m') {
         $host_ = $f.Name -replace '-latest\.tar\.gz\.p7m$', ''
@@ -87,5 +109,11 @@ Get-ChildItem $Destino -Directory |
     Where-Object { $_.Name -match '^\d{4}-\d{2}-\d{2}$' -and $_.LastWriteTime -lt (Get-Date).AddDays(-$ManterDias) } |
     Remove-Item -Recurse -Force
 
-if ($falhas -gt 0) { Write-Error "$falhas falha(s)"; exit 1 }
-Write-Host "Backups em $pasta"
+if ($falhas -gt 0) { Write-Host "ERRO: $falhas falha(s)"; $codigo = 1 }
+else { Write-Host "Backups em $pasta"; $codigo = 0 }
+} catch {
+    Write-Host "ERRO: $_"; $codigo = 1
+} finally {
+    if ($Log) { Stop-Transcript | Out-Null }
+}
+exit $codigo

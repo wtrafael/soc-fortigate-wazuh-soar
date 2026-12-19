@@ -188,7 +188,7 @@ Chegam no mesmo canal do Slack, com o prefixo `Zabbix` e a severidade. Os do Waz
 | Lista CTI encolheu mais de 50% | Veja a última linha `cti:` do `active-responses.log`: qual fonte caiu. Se foi o MISP, veja os feeds dele. |
 | Métricas não chegam | Agente do Zabbix ou cron do `wazuh-metrics.sh` parados no manager. |
 | Active checks are not available | O agente do host parou de falar com o Zabbix: host desligado, agente parado ou rede. |
-| Backup do SOC atrasado (mais de 26 h) | `grep -a soc-backup /var/log/syslog` na VM (no manager, também no `active-responses.log`). Causas comuns: certificado ausente em `/etc/soc-backup`, dump falhando porque o container do banco está parado, disco cheio. |
+| Backup do SOC atrasado (mais de 26 h) | `grep -a soc-backup /var/log/syslog` na VM (no manager, também no `active-responses.log`). Causas comuns: certificado ausente em `/etc/soc-backup`, dump falhando porque o container do banco está parado, disco cheio, token do FortiGate revogado (`FortiGate respondeu HTTP 401`). |
 | Backup do SOC encolheu mais de 50% | Compare o `MANIFESTO.txt` dos dois últimos backups. No MISP, uma limpeza grande de eventos explica; um dump cortado, não. |
 | Espaço em disco (template do Linux) | Ver a seção "Disco cheio". Na VM do MISP, confira com `vgs` se sobrou espaço livre no LVM **(caso real)**. |
 
@@ -204,6 +204,14 @@ O procedimento completo está em [`backup/README.md`](../backup/README.md#restau
 - Restaure o manager numa VM com a **mesma versão** do Wazuh (está no `MANIFESTO.txt`).
 - O banco do MISP leva cerca de 1 min 30 s para importar no laboratório (dump de 150 MB compactado).
 - Material decifrado tem todos os segredos: apague com `shred -u` (Linux) ou `Remove-Item` (Windows) logo depois.
+
+## Acesso e backup externo
+
+| Sintoma | O que fazer |
+|---|---|
+| Sem acesso SSH a uma VM | O login é só por chave. Entre pelo console do VMware; para liberar senha temporariamente, apague `/etc/ssh/sshd_config.d/00-somente-chave.conf` e `systemctl reload ssh` (e recoloque depois). |
+| Pasta do dia sem backup no Windows | Veja o `get-socbackup.log`. Sem execução nova no log, a tarefa não rodou: confira o evento 325 (fila) no histórico do Agendador e se a tarefa permite bateria **(caso real)**. Com `sftp falhou`, a VM estava desligada ou a chave foi removida do `authorized_keys`. |
+| `Server accepts key` seguido de `Permission denied` | A chave pede frase-senha e o modo é não interativo **(caso real)**. `ssh-keygen -y -f <chave>` não pode pedir senha. |
 
 ## Manutenção periódica
 
