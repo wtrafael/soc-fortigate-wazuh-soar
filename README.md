@@ -342,6 +342,10 @@ Os mesmos cenários rodam toda semana como teste de regressão, com conferência
 
 Os resultados da validação e os problemas encontrados no caminho estão em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md#validação).
 
+## Painel no Wazuh Dashboard
+
+Um painel pronto para importar mostra, no período: ataques, quarentenas, falhas da automação, alertas por regra no tempo, origens mais ativas, técnicas ATT&CK, assinaturas do WAF e os últimos eventos da automação. Arquivo e passos em [`wazuh-manager/dashboards/`](wazuh-manager/dashboards/README.md).
+
 ## Métricas (Zabbix)
 
 O heartbeat diz se o manager está de pé; o Zabbix mostra a tendência: disco, memória, eventos por segundo, uso das filas do Wazuh, descartes, agentes conectados, falhas da automação e tamanho da lista CTI. Os alarmes vão para o mesmo canal do Slack. Instalação e desenho em [`monitoring/zabbix/`](monitoring/zabbix/README.md).
@@ -349,6 +353,10 @@ O heartbeat diz se o manager está de pé; o Zabbix mostra a tendência: disco, 
 ## Backup e restauração
 
 Backup diário de cada VM, cifrado para uma chave pública com `openssl cms`: as VMs cifram, mas só a chave privada, guardada fora delas, abre o arquivo. Entram a configuração do FortiGate (pela API), a configuração e o estado do manager e os bancos do MISP e do Zabbix. Uma tarefa agendada numa máquina externa puxa os arquivos com uma chave SSH que só lê e verifica se abrem; o Zabbix alarma se o backup atrasar ou encolher. As VMs aceitam SSH só por chave. A restauração do banco do MISP foi testada num MariaDB temporário. Detalhes em [`backup/`](backup/README.md).
+
+## Cobertura MITRE ATT&CK
+
+As regras cobrem reconhecimento, exploração da aplicação web, execução de comandos, força bruta e web shell; as cinco primeiras com quarentena automática e validação semanal. As lacunas mais relevantes para um servidor web (C2 de saída, varredura de portas, download de ferramentas, escalada de privilégio, negação de serviço) estão listadas com o caminho para cobri-las em [`docs/COBERTURA-ATTACK.md`](docs/COBERTURA-ATTACK.md), com uma camada para o ATT&CK Navigator.
 
 ## Operação
 
@@ -392,7 +400,7 @@ wazuh-manager/
 wazuh-agent/          configuração do agente no servidor web
 backup/               backup cifrado das VMs, puxador para Windows e procedimento de restauração
 monitoring/zabbix/    métricas: compose do Zabbix, exportador do Wazuh, template e alerta no Slack
-docs/                 arquitetura, validação, LGPD e runbook de operação
+docs/                 arquitetura, validação, LGPD, runbook e cobertura ATT&CK
 tests/                testes dos scripts, validação dos XML, roteiro de ataque e teste de regressão
 .github/workflows/    CI: testes, XML e varredura de segredos
 ```

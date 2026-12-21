@@ -8,6 +8,8 @@ import ipaddress
 import pathlib
 import tempfile
 import os
+import re
+import json
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -327,6 +329,32 @@ class PatchDecoderTest(unittest.TestCase):
         novo, n_anc, _ = _carregar_patch().patch(self.AMOSTRA)
         self.assertEqual(n_anc, 1)
         self.assertIn('<regex>\\ssrcip="(\\.*)"|\\ssrcip=(\\.*)\\s|\\ssrcip=(\\.*)$</regex>', novo)
+
+class CoberturaAttackTest(unittest.TestCase):
+    def test_tecnicas_das_regras_estao_no_mapa(self):
+        raiz = os.path.join(os.path.dirname(__file__), "..")
+        regras = open(os.path.join(raiz, "wazuh-manager", "rules", "local_rules.xml"), encoding="utf-8").read()
+        declaradas = set(re.findall(r"<id>(T[\d.]+)</id>", regras))
+        camada = json.load(open(os.path.join(raiz, "docs", "attack-navigator-layer.json"), encoding="utf-8"))
+        no_mapa = {t["techniqueID"] for t in camada["techniques"] if t.get("score", 0) > 0}
+        self.assertTrue(declaradas)
+        self.assertEqual(declaradas - no_mapa, set(), "técnicas nas regras que faltam no mapa de cobertura")
+
+class PainelDashboardTest(unittest.TestCase):
+    def test_ndjson_valido_e_referencias_resolvidas(self):
+        raiz = os.path.join(os.path.dirname(__file__), "..")
+        caminho = os.path.join(raiz, "wazuh-manager", "dashboards", "soc-dashboard.ndjson")
+        objs = [json.loads(l) for l in open(caminho, encoding="utf-8") if l.strip()]
+        ids = {(o["type"], o["id"]) for o in objs}
+        for o in objs:
+            for campo in ("visState", "panelsJSON"):
+                if campo in o["attributes"]:
+                    json.loads(o["attributes"][campo])
+            for r in o.get("references", []):
+                if r["type"] != "index-pattern":
+                    self.assertIn((r["type"], r["id"]), ids, o["id"])
+        self.assertIn(("dashboard", "soc-fortigate-wazuh"), ids)
+
 
 if __name__ == "__main__":
     unittest.main()

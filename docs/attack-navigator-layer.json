@@ -1,0 +1,199 @@
+{
+  "name": "soc-fortigate-wazuh-soar: cobertura",
+  "versions": {
+    "layer": "4.5"
+  },
+  "domain": "enterprise-attack",
+  "description": "Técnicas cobertas pelas regras do projeto (verde: detecção com quarentena automática, validada no teste de regressão; amarelo: detecção sem resposta automática) e lacunas priorizadas (vermelho). Ver docs/COBERTURA-ATTACK.md.",
+  "techniques": [
+    {
+      "techniqueID": "T1595",
+      "tactic": "reconnaissance",
+      "score": 2,
+      "color": "#5cb85c",
+      "comment": "IP de lista de ameaças (Spamhaus, abuse.ch, Emerging Threats, MISP) acessando o ambiente vira quarentena antes de qualquer ataque. Testado no cenário CTI (.250).",
+      "enabled": true,
+      "showSubtechniques": true,
+      "metadata": [
+        {
+          "name": "regras",
+          "value": "100550, 100551"
+        }
+      ]
+    },
+    {
+      "techniqueID": "T1595.002",
+      "tactic": "reconnaissance",
+      "score": 2,
+      "color": "#5cb85c",
+      "comment": "Scanner identificado pelo WAF; a repetição em 60 s vira quarentena (100520). Cenário scanner (.106).",
+      "enabled": true,
+      "showSubtechniques": false,
+      "metadata": [
+        {
+          "name": "regras",
+          "value": "100516, 100520"
+        }
+      ]
+    },
+    {
+      "techniqueID": "T1190",
+      "tactic": "initial-access",
+      "score": 2,
+      "color": "#5cb85c",
+      "comment": "Ataques à aplicação web bloqueados pelo WAF ou vistos no log do Apache, com quarentena. Cenários SQLi, XSS, injeção de comando e RCE (.101 a .103, .105).",
+      "enabled": true,
+      "showSubtechniques": false,
+      "metadata": [
+        {
+          "name": "regras",
+          "value": "100510, 100515, 100517, 100520, 100561"
+        }
+      ]
+    },
+    {
+      "techniqueID": "T1059.004",
+      "tactic": "execution",
+      "score": 2,
+      "color": "#5cb85c",
+      "comment": "Tentativa de execução de comando Unix pela URL, no WAF e no Apache. Cenários .102 e .105.",
+      "enabled": true,
+      "showSubtechniques": false,
+      "metadata": [
+        {
+          "name": "regras",
+          "value": "100517, 100561"
+        }
+      ]
+    },
+    {
+      "techniqueID": "T1110",
+      "tactic": "credential-access",
+      "score": 2,
+      "color": "#5cb85c",
+      "comment": "5 falhas de autenticação HTTP em 30 s do mesmo IP. Cenário força bruta (.104). Ataques distribuídos, um IP por tentativa, não são pegos.",
+      "enabled": true,
+      "showSubtechniques": false,
+      "metadata": [
+        {
+          "name": "regras",
+          "value": "100570"
+        }
+      ]
+    },
+    {
+      "techniqueID": "T1505.003",
+      "tactic": "persistence",
+      "score": 1,
+      "color": "#f0ad4e",
+      "comment": "Arquivo executável novo no site (FIM). Sem resposta automática: o evento não tem IP de origem. Testado à mão, fora do teste de regressão.",
+      "enabled": true,
+      "showSubtechniques": false,
+      "metadata": [
+        {
+          "name": "regras",
+          "value": "100560"
+        }
+      ]
+    },
+    {
+      "techniqueID": "T1071.001",
+      "tactic": "command-and-control",
+      "score": 0,
+      "color": "#d9534f",
+      "comment": "Lacuna: tráfego de saída do servidor web para IP da lista CTI (C2) não é avaliado; a regra de CTI olha só a origem. Próximo passo natural.",
+      "enabled": true,
+      "showSubtechniques": false
+    },
+    {
+      "techniqueID": "T1046",
+      "tactic": "discovery",
+      "score": 0,
+      "color": "#d9534f",
+      "comment": "Lacuna: varredura de portas contra a DMZ (logs de tráfego negado do FortiGate) não é correlacionada.",
+      "enabled": true,
+      "showSubtechniques": false
+    },
+    {
+      "techniqueID": "T1105",
+      "tactic": "command-and-control",
+      "score": 0,
+      "color": "#d9534f",
+      "comment": "Lacuna: download de ferramentas pelo servidor web (curl/wget executados pelo usuário do Apache). Pediria auditd ou Sysmon for Linux no servidor.",
+      "enabled": true,
+      "showSubtechniques": false
+    },
+    {
+      "techniqueID": "T1068",
+      "tactic": "privilege-escalation",
+      "score": 0,
+      "color": "#d9534f",
+      "comment": "Lacuna: escalada de privilégio no servidor web. As regras padrão do Wazuh no agente pegam parte (sudo, su), mas nada específico foi validado.",
+      "enabled": true,
+      "showSubtechniques": false
+    },
+    {
+      "techniqueID": "T1499",
+      "tactic": "impact",
+      "score": 0,
+      "color": "#d9534f",
+      "comment": "Lacuna: negação de serviço na aplicação. O WAF não tem limite de taxa configurado no laboratório.",
+      "enabled": true,
+      "showSubtechniques": false
+    },
+    {
+      "techniqueID": "T1059",
+      "tactic": "execution",
+      "enabled": true,
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1505",
+      "tactic": "persistence",
+      "enabled": true,
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1071",
+      "tactic": "command-and-control",
+      "enabled": true,
+      "showSubtechniques": true
+    }
+  ],
+  "gradient": {
+    "colors": [
+      "#d9534f",
+      "#f0ad4e",
+      "#5cb85c"
+    ],
+    "minValue": 0,
+    "maxValue": 2
+  },
+  "legendItems": [
+    {
+      "label": "Detecção + quarentena automática (validada)",
+      "color": "#5cb85c"
+    },
+    {
+      "label": "Detecção sem resposta automática",
+      "color": "#f0ad4e"
+    },
+    {
+      "label": "Lacuna priorizada",
+      "color": "#d9534f"
+    }
+  ],
+  "showTacticRowBackground": true,
+  "tacticRowBackground": "#205b8f",
+  "selectTechniquesAcrossTactics": true,
+  "selectSubtechniquesWithParent": false,
+  "hideDisabled": false,
+  "layout": {
+    "layout": "side",
+    "showID": true,
+    "showName": true,
+    "aggregateFunction": "max",
+    "showAggregateScores": true,
+    "countUnscored": false
+  }
+}
