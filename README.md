@@ -300,11 +300,18 @@ Inclua o bloco de [`wazuh-manager/ossec.conf`](wazuh-manager/ossec.conf) no `/va
 sudo sed -i '/<vulnerability-detection>/,/<\/vulnerability-detection>/ s|<enabled>yes</enabled>|<enabled>no</enabled>|' /var/ossec/etc/ossec.conf
 ```
 
-Depois:
+Aplique o patch no decoder padrão do FortiGate (ver [Decoder do FortiGate](#decoder-do-fortigate)) e reinicie:
 
 ```bash
+sudo python3 wazuh-manager/decoders/patch-fortigate-decoder.py
 sudo /var/ossec/bin/wazuh-analysisd -t && sudo systemctl restart wazuh-manager
 ```
+
+### Decoder do FortiGate
+
+O decoder padrão do Wazuh para o FortiGate extrai cada campo procurando `chave=` em qualquer ponto da linha, inclusive dentro do valor da URL e do User-Agent. Uma URL com `?user=<caracteres especiais>` preenche o usuário do evento com esse texto, e o analysisd recusa o active response (`Invalid username ... Possible logging attack`): **o ataque é detectado, mas o IP não vai para a quarentena**. O teste de regressão encontrou isso no cenário de SQLi.
+
+O [`patch-fortigate-decoder.py`](wazuh-manager/decoders/patch-fortigate-decoder.py) gera uma cópia do decoder em `etc/decoders`, desativa o original com `decoder_exclude` e corrige dois pontos: o campo `user` vira `fgt_user` (que o analysisd não valida) e as chaves que as regras usam (`srcip`, `dstip`, `type`, `subtype`, `direction`, `action`) passam a exigir um espaço antes, como um campo de verdade. O arquivo do Wazuh não é redistribuído aqui; o script o altera no próprio manager. **Rode de novo depois de atualizar o Wazuh** (`--check` confere); se esquecer, o teste de regressão acusa na rodada seguinte.
 
 ## Testes
 
@@ -331,6 +338,8 @@ Cenários de ataque, a partir do Kali, cada um saindo de um IP diferente:
 sudo ./tests/run-scenarios.sh 192.168.20.100 eth0
 ```
 
+Os mesmos cenários rodam toda semana como teste de regressão, com conferência automática no manager e alerta se uma detecção, quarentena ou remoção falhar: ver [`tests/regressao/`](tests/regressao/README.md).
+
 Os resultados da validação e os problemas encontrados no caminho estão em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md#validação).
 
 ## Métricas (Zabbix)
@@ -356,6 +365,8 @@ O histórico de versões está no [`CHANGELOG.md`](CHANGELOG.md).
 - O heartbeat depende de um serviço externo e de saída para a internet. Sem internet, ele alerta como se o manager tivesse caído, o que no caso é correto: os alertas do Slack também não sairiam.
 - O envio com TLS a partir do FortiGate não foi testado no laboratório: a VM usa licença de avaliação, que só permite criptografia fraca e recusou a importação da CA. O restante do caminho (TLS até o rsyslog, arquivo, Wazuh, regra e quarentena) foi validado com [`tests/send-tls-syslog.py`](tests/send-tls-syslog.py), que simula o FortiGate. Nessa VM o lab segue com syslog UDP e `SYSLOG_TLS=false`.
 - Os IPs do MISP entram na lista CTI uma vez por dia; um indicador novo só passa a bloquear na atualização seguinte. O avistamento, por outro lado, é registrado na hora da quarentena.
+- O patch do decoder do FortiGate precisa ser reaplicado a cada atualização do Wazuh. O teste de regressão detecta a falta, mas só na rodada seguinte.
+- Num laboratório em notebook, a suspensão do host congela as VMs: o cron não roda e os timeouts do execd atrasam. Em servidor, isso não acontece.
 - O reinício diário do Wazuh para recarregar a lista CTI interrompe a análise por alguns segundos e descarta os timeouts pendentes do active response (o `--cleanup` cobre esse caso).
 
 ## Roadmap
@@ -382,7 +393,7 @@ wazuh-agent/          configuração do agente no servidor web
 backup/               backup cifrado das VMs, puxador para Windows e procedimento de restauração
 monitoring/zabbix/    métricas: compose do Zabbix, exportador do Wazuh, template e alerta no Slack
 docs/                 arquitetura, validação, LGPD e runbook de operação
-tests/                testes dos scripts, validação dos XML e roteiro de ataque
+tests/                testes dos scripts, validação dos XML, roteiro de ataque e teste de regressão
 .github/workflows/    CI: testes, XML e varredura de segredos
 ```
 

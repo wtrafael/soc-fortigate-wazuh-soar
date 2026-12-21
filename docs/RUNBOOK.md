@@ -188,6 +188,7 @@ Chegam no mesmo canal do Slack, com o prefixo `Zabbix` e a severidade. Os do Waz
 | Lista CTI encolheu mais de 50% | Veja a última linha `cti:` do `active-responses.log`: qual fonte caiu. Se foi o MISP, veja os feeds dele. |
 | Métricas não chegam | Agente do Zabbix ou cron do `wazuh-metrics.sh` parados no manager. |
 | Active checks are not available | O agente do host parou de falar com o Zabbix: host desligado, agente parado ou rede. |
+| Teste de regressão das detecções sem sucesso há mais de 8 dias | Veja as últimas linhas `soc-regressao` no `active-responses.log`. Sem nenhuma linha recente, o Kali não rodou os cenários (estava desligado?). Com `erro`, siga a seção "Teste de regressão falhou". |
 | Backup do SOC atrasado (mais de 26 h) | `grep -a soc-backup /var/log/syslog` na VM (no manager, também no `active-responses.log`). Causas comuns: certificado ausente em `/etc/soc-backup`, dump falhando porque o container do banco está parado, disco cheio, token do FortiGate revogado (`FortiGate respondeu HTTP 401`). |
 | Backup do SOC encolheu mais de 50% | Compare o `MANIFESTO.txt` dos dois últimos backups. No MISP, uma limpeza grande de eventos explica; um dump cortado, não. |
 | Espaço em disco (template do Linux) | Ver a seção "Disco cheio". Na VM do MISP, confira com `vgs` se sobrou espaço livre no LVM **(caso real)**. |
@@ -204,6 +205,16 @@ O procedimento completo está em [`backup/README.md`](../backup/README.md#restau
 - Restaure o manager numa VM com a **mesma versão** do Wazuh (está no `MANIFESTO.txt`).
 - O banco do MISP leva cerca de 1 min 30 s para importar no laboratório (dump de 150 MB compactado).
 - Material decifrado tem todos os segredos: apague com `shred -u` (Linux) ou `Remove-Item` (Windows) logo depois.
+
+## Teste de regressão falhou
+
+A linha `soc-regressao: erro:` diz o que faltou.
+
+| Faltou | Onde olhar |
+|---|---|
+| uma regra (`100515 de 192.168.10.101`) | O evento chegou? `grep 192.168.10.101 /var/log/fortigate/fortigate.log`. Chegou e não gerou a regra: `wazuh-logtest` com a linha; uma atualização do Wazuh pode ter mudado o decoder ou as regras padrão em que as nossas se apoiam. |
+| a quarentena de um IP com a regra presente | `ossec.log` no horário: `Invalid username ... Possible logging attack` indica que o patch do decoder se perdeu (rode `patch-fortigate-decoder.py --check`) **(caso real)**. Sem nada lá, veja se o execd está rodando. |
+| a remoção da quarentena | O execd atrasou os timeouts. Se o resultado veio como `aviso` (relógio saltou), foi suspensão da VM **(caso real)**. Senão, confira se o `--cleanup` do cron está rodando (`grep CRON /var/log/syslog`). |
 
 ## Acesso e backup externo
 

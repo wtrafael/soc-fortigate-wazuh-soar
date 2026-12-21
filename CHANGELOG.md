@@ -6,11 +6,14 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 
 ### Adicionado
 
+- Teste de regressão semanal das detecções: o Kali roda os cenários (timer systemd) e o manager confere detecção, quarentena e remoção de cada um, com alerta no Slack e alarme no Zabbix.
+
 - Backup da configuração do FortiGate pela API, com usuário próprio, dentro do backup cifrado do manager.
 - Tarefa agendada no Windows para puxar e verificar os backups, com log próprio.
 
 ### Segurança
 
+- Corrigida a evasão da quarentena por `user=` na URL ou no User-Agent: patch no decoder padrão do FortiGate do Wazuh, com campos ancorados e `user` como campo dinâmico.
 - SSH das VMs só por chave; chave de backup restrita a sftp somente leitura a partir de um IP.
 
 ## [1.2.0] - 2026-12-17

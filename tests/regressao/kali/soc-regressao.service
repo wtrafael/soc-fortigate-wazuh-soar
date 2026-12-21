@@ -1,0 +1,14 @@
+# /etc/systemd/system/soc-regressao.service no Kali.
+# Roda os cenários de ataque contra o servidor do laboratório. A conferência
+# é feita pelo soc-regressao.sh no Wazuh Manager.
+[Unit]
+Description=Teste de regressão das detecções do SOC (cenários de ataque)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Ajuste o IP do servidor publicado e a interface do Kali
+ExecStart=/opt/soc/run-scenarios.sh 192.168.20.100 eth0
+StandardOutput=append:/var/log/soc-regressao.log
+StandardError=append:/var/log/soc-regressao.log

@@ -1,0 +1,13 @@
+# /etc/systemd/system/soc-regressao.timer no Kali.
+# Uma vez por semana; se o Kali estava desligado no horário, roda logo depois
+# de ligar (Persistent). O atraso aleatório evita rodar junto com o boot.
+[Unit]
+Description=Teste de regressão semanal das detecções do SOC
+
+[Timer]
+OnCalendar=Sun *-*-* 05:00:00 UTC
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target
