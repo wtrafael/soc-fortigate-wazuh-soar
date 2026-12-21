@@ -6,6 +6,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 
 ### Adicionado
 
+- Mapa de cobertura MITRE ATT&CK (camada do Navigator e documento), com lacunas priorizadas e teste no CI que exige que toda técnica das regras esteja no mapa.
 - Teste de regressão semanal das detecções: o Kali roda os cenários (timer systemd) e o manager confere detecção, quarentena e remoção de cada um, com alerta no Slack e alarme no Zabbix.
 
 - Backup da configuração do FortiGate pela API, com usuário próprio, dentro do backup cifrado do manager.

@@ -8,6 +8,8 @@ import ipaddress
 import pathlib
 import tempfile
 import os
+import re
+import json
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -327,6 +329,17 @@ class PatchDecoderTest(unittest.TestCase):
         novo, n_anc, _ = _carregar_patch().patch(self.AMOSTRA)
         self.assertEqual(n_anc, 1)
         self.assertIn('<regex>\\ssrcip="(\\.*)"|\\ssrcip=(\\.*)\\s|\\ssrcip=(\\.*)$</regex>', novo)
+
+class CoberturaAttackTest(unittest.TestCase):
+    def test_tecnicas_das_regras_estao_no_mapa(self):
+        raiz = os.path.join(os.path.dirname(__file__), "..")
+        regras = open(os.path.join(raiz, "wazuh-manager", "rules", "local_rules.xml"), encoding="utf-8").read()
+        declaradas = set(re.findall(r"<id>(T[\d.]+)</id>", regras))
+        camada = json.load(open(os.path.join(raiz, "docs", "attack-navigator-layer.json"), encoding="utf-8"))
+        no_mapa = {t["techniqueID"] for t in camada["techniques"] if t.get("score", 0) > 0}
+        self.assertTrue(declaradas)
+        self.assertEqual(declaradas - no_mapa, set(), "técnicas nas regras que faltam no mapa de cobertura")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -350,6 +350,10 @@ O heartbeat diz se o manager está de pé; o Zabbix mostra a tendência: disco, 
 
 Backup diário de cada VM, cifrado para uma chave pública com `openssl cms`: as VMs cifram, mas só a chave privada, guardada fora delas, abre o arquivo. Entram a configuração do FortiGate (pela API), a configuração e o estado do manager e os bancos do MISP e do Zabbix. Uma tarefa agendada numa máquina externa puxa os arquivos com uma chave SSH que só lê e verifica se abrem; o Zabbix alarma se o backup atrasar ou encolher. As VMs aceitam SSH só por chave. A restauração do banco do MISP foi testada num MariaDB temporário. Detalhes em [`backup/`](backup/README.md).
 
+## Cobertura MITRE ATT&CK
+
+As regras cobrem reconhecimento, exploração da aplicação web, execução de comandos, força bruta e web shell; as cinco primeiras com quarentena automática e validação semanal. As lacunas mais relevantes para um servidor web (C2 de saída, varredura de portas, download de ferramentas, escalada de privilégio, negação de serviço) estão listadas com o caminho para cobri-las em [`docs/COBERTURA-ATTACK.md`](docs/COBERTURA-ATTACK.md), com uma camada para o ATT&CK Navigator.
+
 ## Operação
 
 O [`docs/RUNBOOK.md`](docs/RUNBOOK.md) diz o que fazer quando cada alerta chega: o que significa, como confirmar e como resolver, incluindo falso positivo na quarentena, cada tipo de falha da automação (100581), fila do agente cheia (203), disco cheio e heartbeat em "down". Os casos que aconteceram no laboratório estão marcados.
@@ -392,7 +396,7 @@ wazuh-manager/
 wazuh-agent/          configuração do agente no servidor web
 backup/               backup cifrado das VMs, puxador para Windows e procedimento de restauração
 monitoring/zabbix/    métricas: compose do Zabbix, exportador do Wazuh, template e alerta no Slack
-docs/                 arquitetura, validação, LGPD e runbook de operação
+docs/                 arquitetura, validação, LGPD, runbook e cobertura ATT&CK
 tests/                testes dos scripts, validação dos XML, roteiro de ataque e teste de regressão
 .github/workflows/    CI: testes, XML e varredura de segredos
 ```
