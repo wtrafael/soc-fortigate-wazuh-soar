@@ -340,6 +340,21 @@ class CoberturaAttackTest(unittest.TestCase):
         self.assertTrue(declaradas)
         self.assertEqual(declaradas - no_mapa, set(), "técnicas nas regras que faltam no mapa de cobertura")
 
+class PainelDashboardTest(unittest.TestCase):
+    def test_ndjson_valido_e_referencias_resolvidas(self):
+        raiz = os.path.join(os.path.dirname(__file__), "..")
+        caminho = os.path.join(raiz, "wazuh-manager", "dashboards", "soc-dashboard.ndjson")
+        objs = [json.loads(l) for l in open(caminho, encoding="utf-8") if l.strip()]
+        ids = {(o["type"], o["id"]) for o in objs}
+        for o in objs:
+            for campo in ("visState", "panelsJSON"):
+                if campo in o["attributes"]:
+                    json.loads(o["attributes"][campo])
+            for r in o.get("references", []):
+                if r["type"] != "index-pattern":
+                    self.assertIn((r["type"], r["id"]), ids, o["id"])
+        self.assertIn(("dashboard", "soc-fortigate-wazuh"), ids)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -342,6 +342,10 @@ Os mesmos cenários rodam toda semana como teste de regressão, com conferência
 
 Os resultados da validação e os problemas encontrados no caminho estão em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md#validação).
 
+## Painel no Wazuh Dashboard
+
+Um painel pronto para importar mostra, no período: ataques, quarentenas, falhas da automação, alertas por regra no tempo, origens mais ativas, técnicas ATT&CK, assinaturas do WAF e os últimos eventos da automação. Arquivo e passos em [`wazuh-manager/dashboards/`](wazuh-manager/dashboards/README.md).
+
 ## Métricas (Zabbix)
 
 O heartbeat diz se o manager está de pé; o Zabbix mostra a tendência: disco, memória, eventos por segundo, uso das filas do Wazuh, descartes, agentes conectados, falhas da automação e tamanho da lista CTI. Os alarmes vão para o mesmo canal do Slack. Instalação e desenho em [`monitoring/zabbix/`](monitoring/zabbix/README.md).
