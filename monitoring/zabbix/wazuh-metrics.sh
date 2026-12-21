@@ -34,6 +34,14 @@ recent() { awk -v s="$since" '($1" "$2) >= s' "$AR_LOG" 2>/dev/null | grep -c --
 
 cti=$(grep -c ':' "$CTI" 2>/dev/null); cti=${cti:-0}
 
+# Último sucesso do teste de regressão (tests/regressao/soc-regressao.sh)
+REG_OK=/var/lib/soc-regressao/ultimo-sucesso
+if [ -r "$REG_OK" ]; then
+  reg_age=$(( $(date +%s) - $(cut -d. -f1 "$REG_OK") ))
+else
+  reg_age=999999999
+fi
+
 mkdir -p "$OUT_DIR" && chmod 755 "$OUT_DIR"
 tmp=$(mktemp "$OUT_DIR/.metrics.XXXXXX")
 cat > "$tmp" <<JSON
@@ -58,7 +66,8 @@ cat > "$tmp" <<JSON
   "automation": {
     "errors_1h": $(recent ' erro:'),
     "quarantines_1h": $(recent ': add '),
-    "cti_entries": $cti
+    "cti_entries": $cti,
+    "regression_age": $reg_age
   }
 }
 JSON

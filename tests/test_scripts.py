@@ -7,6 +7,7 @@ import importlib.util
 import ipaddress
 import pathlib
 import tempfile
+import os
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -286,6 +287,46 @@ class ExpiryTest(unittest.TestCase):
         self.assertIsNone(ar.expiry_from_comment("criado manualmente"))
         self.assertIsNone(ar.expiry_from_comment(None))
 
+
+
+def _carregar_patch():
+    spec = importlib.util.spec_from_file_location(
+        "patch_fgt", os.path.join(os.path.dirname(__file__), "..", "wazuh-manager", "decoders", "patch-fortigate-decoder.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class PatchDecoderTest(unittest.TestCase):
+    AMOSTRA = """
+<decoder name="fortigate-firewall-v5">
+  <parent>fortigate-firewall-v5</parent>
+  <regex>user="(\\.*)"|user=(\\.*)\\s|user=(\\.*)$</regex>
+  <order>user</order>
+</decoder>
+<decoder name="fortigate-firewall-v6">
+  <parent>fortigate-firewall-v6</parent>
+  <regex>user="(\\.*)"|user=(\\.*)\\s|user=(\\.*)$</regex>
+  <order>dstuser</order>
+</decoder>
+<decoder name="fortigate-firewall-v6">
+  <parent>fortigate-firewall-v6</parent>
+  <regex>srcip="(\\.*)"|srcip=(\\.*)\\s|srcip=(\\.*)$</regex>
+  <order>srcip</order>
+</decoder>
+"""
+
+    def test_user_vira_campo_dinamico(self):
+        novo, _, n_user = _carregar_patch().patch(self.AMOSTRA)
+        self.assertEqual(n_user, 2)
+        self.assertNotIn("<order>user</order>", novo)
+        self.assertNotIn("<order>dstuser</order>", novo)
+        self.assertEqual(novo.count("<order>fgt_user</order>"), 2)
+
+    def test_srcip_ancorado(self):
+        novo, n_anc, _ = _carregar_patch().patch(self.AMOSTRA)
+        self.assertEqual(n_anc, 1)
+        self.assertIn('<regex>\\ssrcip="(\\.*)"|\\ssrcip=(\\.*)\\s|\\ssrcip=(\\.*)$</regex>', novo)
 
 if __name__ == "__main__":
     unittest.main()

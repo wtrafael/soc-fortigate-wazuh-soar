@@ -321,3 +321,27 @@ zabbix_export:
               name: 'Lista CTI encolheu mais de 50% de uma coleta para outra'
               priority: WARNING
               description: 'Uma fonte pode ter voltado vazia ou o MISP pode ter perdido os feeds. Ver o log do --update-cti.'
+        - uuid: ed8f99cbcdcc4344a5da6a7c574489cb
+          name: 'Regressão das detecções: tempo desde o último sucesso'
+          type: DEPENDENT
+          key: wazuh.regression.age
+          delay: '0'
+          history: 90d
+          value_type: UNSIGNED
+          units: s
+          description: 'Atualizado pelo soc-regressao.sh quando todos os cenários de ataque geram a detecção e a quarentena esperadas.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.automation.regression_age'
+          master_item:
+            key: wazuh.metrics
+          tags:
+            - tag: component
+              value: wazuh
+          triggers:
+            - uuid: 57701c0c941b4aed8d871eef4c6ccfa3
+              expression: 'last(/Wazuh manager by Zabbix agent active/wazuh.regression.age)>691200'
+              name: 'Teste de regressão das detecções sem sucesso há mais de 8 dias'
+              priority: AVERAGE
+              description: 'O Kali não rodou os cenários, a conferência falhou ou alguma detecção quebrou. Ver as linhas soc-regressao no active-responses.log.'

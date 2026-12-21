@@ -130,6 +130,14 @@ O backup carrega todos os segredos do projeto: token do FortiGate, chaves do MIS
 
 O login por senha no SSH foi desligado nas VMs (`PasswordAuthentication no`, num arquivo `00-` para vencer o `50-cloud-init.conf` do Ubuntu). A chave de administração tem frase-senha e fica no agente do SSH do Windows. A tarefa que puxa os backups usa outra chave, sem frase-senha, mas limitada no servidor: só a partir do IP da máquina dos backups, sem shell (`restrict`) e presa a um `sftp-server -R`, que lê e não escreve. Roubar essa chave dá acesso de leitura ao que o usuário já lê, e nada além.
 
+### Teste de regressão orientado a evento
+
+Detecção que funcionou uma vez pode parar sem aviso depois de uma atualização. Os cenários de ataque viraram um teste semanal, com conferência automática. O Kali não alcança o manager, e as VMs nem sempre estão ligadas; em vez de um horário combinado, o manager procura alertas dos IPs de teste e confere cada rodada uma vez, 15 minutos depois do primeiro alerta. O resultado vai para o mesmo log da automação (falha vira 100581) e para o Zabbix (8 dias sem sucesso vira alarme). Na primeira rodada, o teste já achou uma evasão real (próxima seção).
+
+### Decoder do FortiGate endurecido
+
+O decoder padrão do Wazuh procura cada campo do FortiGate em qualquer ponto da linha. Dentro do valor da URL ou do User-Agent, `user=...` vira o usuário do evento, e caracteres especiais fazem o analysisd recusar o active response por segurança. Dois caminhos foram avaliados: filtrar a URL antes do Wazuh, ou corrigir o decoder. Corrigir o decoder trata a causa e protege também outros campos. Como o arquivo do Wazuh é GPL e este repositório é MIT, o repositório leva um script que aplica a mudança no manager, e não o arquivo alterado.
+
 ### Allowlist e validação do IP
 
 Antes de chamar a API, o script:
@@ -185,6 +193,9 @@ Executada em 15/12/2026 com `tests/run-scenarios.sh`, a partir do Kali, cada cen
 | PSK nos agentes do Zabbix | manager e VM do MISP | - | coluna *Agent encryption* com PSK nos dois hosts, coleta sem interrupção na troca e conexão sem criptografia desabilitada |
 | Alarme do Zabbix no Slack | agente da VM do MISP parado | - | "Active checks are not available" (alta) cerca de 7 min depois do `stop`, entregue no canal do Slack |
 | Backup das VMs | manager e VM do MISP | - | arquivos cifrados de 1 MB (manager, 173 itens) e 150 MB (MISP e Zabbix, 43 itens), puxados para o Windows e decifrados com a chave privada |
+| Teste de regressão (1ª rodada) | cenários pelo timer do Kali | todas | 8/8 detecções e 6/7 quarentenas: o SQLi (`.101`) detectado, mas sem quarentena (evasão pelo decoder, corrigida) |
+| Teste de regressão após o patch do decoder | rodada completa | todas | `ok`: 8/8 detecções, 7/7 quarentenas e remoções no prazo |
+| Conferência com VM suspensa | rodada durante suspensão do host | - | remoção fora do prazo apontada; com salto de relógio na janela, o resultado passa a ser marcado como inconclusivo |
 | SSH só por chave | manager e VM do MISP | - | login com senha recusado (`Permission denied (publickey)`); chave de administração funcionando |
 | Chave de backup restrita | `from=`, `restrict`, `sftp-server -R` | - | sem shell (nada impresso para `hostname`), `mkdir` recusado, download dos backups funcionando |
 | Backup do FortiGate | API REST com usuário próprio | - | `fortigate.conf` (cifrado pelo FortiGate) no backup do manager, papel `manager fortigate` |
@@ -334,6 +345,12 @@ A correção foi no servidor (`ServerTokens Prod`), não no WAF. E isso revelou 
 **Tarefa agendada que "termina com 0" e não roda.** A tarefa ficava com *LastTaskResult* `0`, sem log e sem arquivos novos, nem mesmo com uma ação mínima de `cmd /c echo`. O histórico do Agendador (desligado por padrão) mostrou o evento 325: tarefa na fila. O notebook estava na bateria, e o `New-ScheduledTaskSettingsSet` cria tarefas com `DisallowStartIfOnBatteries` ligado. Antes de achar isso, a suspeita caiu nas aspas do `-Command`; a troca para `-File` com log próprio ficou, porque é mais robusta de qualquer forma.
 
 **`^M` no `authorized_keys`.** A chave copiada pelo pipe do PowerShell entrou com fim de linha do Windows. O `sshd` aceitou mesmo assim, mas o arquivo foi limpo com `sed -i 's/\r$//'`.
+
+**Evasão da quarentena pela URL (achado do teste de regressão).** Na primeira rodada automática, o SQLi do `.101` gerou a 100515, mas nunca chegou ao script de quarentena, e nenhuma linha apareceu no log da automação. O `ossec.log` tinha `Invalid username 'admin&password=...'. Possible logging attack`: o decoder do FortiGate tinha extraído o campo `user` de dentro da URL (`?user=admin&password=...`), e o analysisd se recusou a passar esse "usuário" para um script. Qualquer atacante poderia evitar o bloqueio com `user=` e um caractere especial na URL ou no User-Agent. Nos testes manuais de dias antes, a quarentena do mesmo cenário tinha funcionado, o que mostra o valor de repetir os testes. Corrigido com o patch do decoder; a rodada seguinte passou.
+
+**Remoção atrasada: notebook suspenso.** Numa rodada, um IP de 5 minutos só saiu da quarentena 23 minutos depois. Os `delete` do execd chegaram em lotes, às 19:43 e às 19:59, e o cron não registrou nada entre 19:20 e 20:00. O `journalctl` mostrou `Clock change detected` e `Forward time jump detected!` exatamente nesses horários: o notebook do laboratório, na bateria, suspendeu com as VMs. Não era defeito, mas a conferência dizia `erro`; ela passou a checar saltos de relógio na janela e a marcar esses casos como inconclusivos.
+
+**Duas rodadas numa janela.** O timer com `Persistent=true` rodou os cenários sozinho quando o Kali ligou, e logo depois uma rodada manual foi disparada. A conferência avaliou as duas numa janela só, e quatro IPs já estavam na 2ª ocorrência. O resultado ficou correto (`ok`), mas com menos remoções cobradas; vale lembrar disso ao ler o resumo.
 
 **Relógio do FortiGate.** A VM estava com fuso do Pacífico e, depois de suspensa, com a data do dia anterior. Os logs chegavam ao Wazuh com horário inconsistente. Fuso e NTP agora fazem parte da configuração.
 

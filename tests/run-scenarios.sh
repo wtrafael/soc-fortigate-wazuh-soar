@@ -34,6 +34,7 @@ req() {  # req <ip_origem> <caminho> [user-agent]
 }
 step() { printf '\n== %s (origem %s)\n' "$1" "$2"; }
 
+echo "=== rodada $(date -u +%FT%TZ)"
 step "1. IP da lista CTI -> 100550/100551, quarentena" "${SRC[cti]}"
 echo "HTTP $(req "${SRC[cti]}" /)   (esperado 200; o bloqueio vem depois do log)"
 

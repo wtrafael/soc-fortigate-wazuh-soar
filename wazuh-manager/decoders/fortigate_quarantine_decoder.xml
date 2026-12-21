@@ -9,7 +9,7 @@
   Instalação: /var/ossec/etc/decoders/fortigate_quarantine_decoder.xml
 -->
 <decoder name="fortigate-quarantine">
-  <prematch type="pcre2">^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} (fortigate-quarantine|soc-retencao|soc-heartbeat|soc-backup): </prematch>
+  <prematch type="pcre2">^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} (fortigate-quarantine|soc-retencao|soc-heartbeat|soc-backup|soc-regressao): </prematch>
 </decoder>
 
 <decoder name="fortigate-quarantine-fields">
